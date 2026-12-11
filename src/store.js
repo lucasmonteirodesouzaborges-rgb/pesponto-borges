@@ -3,8 +3,10 @@ import { DEFAULT_MACHINE } from './core/program.js';
 
 const K_ATUAL = 'pesponto:atual';
 const K_LISTA = 'pesponto:biblioteca';
-const K_MAQ = 'pesponto:maquina';
-export const VERSAO_APP = 'v1';
+const K_MAQ = 'pesponto:maquina';        // formato antigo (uma máquina só)
+const K_MAQS = 'pesponto:maquinas';      // lista de máquinas
+const K_MAQ_ATIVA = 'pesponto:maquinaAtiva';
+export const VERSAO_APP = 'v2';
 
 export function novoProjeto(nome = 'Novo programa') {
   return { formato: 1, nome, numero: '101', criado: new Date().toISOString(), pieces: [], layout: [], machine: carregarMaquina() };
@@ -13,8 +15,34 @@ export function novoProjeto(nome = 'Novo programa') {
 const ler = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const gravar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
-export function carregarMaquina() { return { ...DEFAULT_MACHINE, ...ler(K_MAQ, {}) }; }
-export function salvarMaquina(m) { return gravar(K_MAQ, m); }
+// ---- máquinas: cada uma com a própria calibração
+export function listarMaquinas() {
+  let l = ler(K_MAQS, null);
+  if (!l) { // primeira vez ou formato antigo: cria a lista a partir da máquina única
+    const antiga = ler(K_MAQ, {});
+    l = [{ ...DEFAULT_MACHINE, ...antiga, id: 'maq1' }];
+    gravar(K_MAQS, l); gravar(K_MAQ_ATIVA, 'maq1');
+  }
+  return l.map((m) => ({ ...DEFAULT_MACHINE, ...m }));
+}
+export function carregarMaquina() {
+  const l = listarMaquinas();
+  const id = ler(K_MAQ_ATIVA, l[0].id);
+  return l.find((m) => m.id === id) || l[0];
+}
+export function salvarMaquina(m) {
+  const l = listarMaquinas();
+  const i = l.findIndex((x) => x.id === m.id);
+  if (i >= 0) l[i] = m; else l.push(m);
+  gravar(K_MAQ_ATIVA, m.id);
+  return gravar(K_MAQS, l);
+}
+export function ativarMaquina(id) { gravar(K_MAQ_ATIVA, id); return carregarMaquina(); }
+export function removerMaquina(id) {
+  const l = listarMaquinas().filter((m) => m.id !== id);
+  if (!l.length) return false;
+  gravar(K_MAQS, l); gravar(K_MAQ_ATIVA, l[0].id); return true;
+}
 
 export function carregarAtual() {
   const p = ler(K_ATUAL, null);
@@ -36,13 +64,19 @@ export function migrar(p) {
 }
 
 export function backupCompleto() {
-  return { app: 'pesponto-borges', versao: VERSAO_APP, data: new Date().toISOString(), maquina: carregarMaquina(), atual: ler(K_ATUAL, null), biblioteca: biblioteca() };
+  return { app: 'pesponto-borges', versao: VERSAO_APP, data: new Date().toISOString(), maquinas: listarMaquinas(), maquinaAtiva: carregarMaquina().id, atual: ler(K_ATUAL, null), biblioteca: biblioteca() };
 }
 
 export function restaurarBackup(obj) {
   if (!obj || (obj.app !== 'pesponto-borges' && !obj.pieces)) throw new Error('Este arquivo não é um backup do Pesponto Borges.');
   if (obj.pieces) { gravar(K_ATUAL, migrar(obj)); return { projetos: 1 }; } // arquivo de um projeto só
-  if (obj.maquina) gravar(K_MAQ, obj.maquina);
+  // máquinas: junta pelo id, sem apagar as que já existem
+  const backupMaqs = obj.maquinas || (obj.maquina ? [{ ...obj.maquina, id: obj.maquina.id || 'maq1' }] : []);
+  if (backupMaqs.length) {
+    const atuais = listarMaquinas();
+    const ids = new Set(atuais.map((m) => m.id));
+    gravar(K_MAQS, [...atuais, ...backupMaqs.filter((m) => !ids.has(m.id))]);
+  }
   if (obj.atual) gravar(K_ATUAL, migrar(obj.atual));
   // junta a biblioteca do backup com a atual, sem apagar o que já existe
   const atual = biblioteca();

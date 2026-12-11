@@ -20,7 +20,7 @@ export default function Exportar({ proj, setProj, programa }) {
 
   const baixarDST = () => {
     const nome = String(proj.numero || '101').replace(/\D/g, '').slice(0, 8) || '101';
-    const r = writeDST(programa.cmds, { nome: nome, corte: m.corte, inverterX: m.inverterX, inverterY: m.inverterY });
+    const r = writeDST(programa.cmds, { nome: nome, corte: m.corte, inverterX: m.inverterX, inverterY: m.inverterY, escalaX: m.escalaX, escalaY: m.escalaY });
     baixar(`${nome}.DST`, r.bytes);
   };
 
@@ -68,6 +68,7 @@ export default function Exportar({ proj, setProj, programa }) {
           <li>Tempo estimado por ciclo: {Math.round(programa.stats?.segundos || 0)} s</li>
           <li>Corte de linha gravado como: <b>{{ tajima: 'padrão DST (3 saltos)', parada: 'código de parada', nenhum: 'não gravado' }[m.corte]}</b> (ajuste em Máquina)</li>
         </ul>
+        {!m.calibrada && <div className="rounded-md bg-amber-100 p-2 text-sm text-amber-900">⚠ A máquina "{m.nome}" ainda não foi calibrada. O programa pode sair espelhado, sem corte de linha ou deslocado. Faça o assistente na aba Máquina antes de costurar de verdade.</div>}
         {programa.avisos?.length > 0 && <ul className="rounded-md bg-red-50 p-2 text-sm text-red-800">{programa.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" disabled={!pronto} onClick={baixarDST} style={{ opacity: pronto ? 1 : 0.5 }}>Baixar programa {proj.numero}.DST</button>
         {!pronto && <div className="text-sm text-red-700">Resolva os avisos (peças fora da área ou encostadas) antes de exportar.</div>}

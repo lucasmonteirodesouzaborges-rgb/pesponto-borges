@@ -26,8 +26,8 @@ function encode(dx, dy, kind) {
 
 // cmds: [{t:'stitch'|'jump'|'trim'|'stop'|'end', x, y}] em mm, relativos à origem, Y para cima
 // opts.corte: 'tajima' (3 saltos de valor zero, padrão do formato), 'parada' (código de parada), 'nenhum'
-export function writeDST(cmds, { nome = 'PESPONTO', corte = 'tajima', inverterX = false, inverterY = false } = {}) {
-  const sx = inverterX ? -1 : 1, sy = inverterY ? -1 : 1;
+export function writeDST(cmds, { nome = 'PESPONTO', corte = 'tajima', inverterX = false, inverterY = false, escalaX = 1, escalaY = 1 } = {}) {
+  const sx = (inverterX ? -1 : 1) * (escalaX || 1), sy = (inverterY ? -1 : 1) * (escalaY || 1);
   const recs = [];
   let cx = 0, cy = 0, nSt = 0, nStop = 0;
   let minX = 0, maxX = 0, minY = 0, maxY = 0;

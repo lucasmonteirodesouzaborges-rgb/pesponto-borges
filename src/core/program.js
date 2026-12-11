@@ -4,6 +4,10 @@ import { seamStitches, DEFAULT_SEAM } from './stitches.js';
 
 export const DEFAULT_MACHINE = {
   nome: 'Tecneo TC-3520',
+  calibrada: false,      // vira true quando o assistente de calibração é concluído
+  calibradaEm: null,
+  diamCalcador: null,    // diâmetro externo do calcador, mm
+  escalaX: 1, escalaY: 1, // correção de medida se a máquina andar diferente do programado
   areaX: 350,            // largura da área de costura, mm
   areaY: 200,            // profundidade da área de costura, mm
   origemX: 175,          // posição da origem dentro da área, mm a partir do canto esquerdo
