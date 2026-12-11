@@ -1,6 +1,6 @@
 // Teste de precisão da leitura do scanner com uma imagem simulada de medida conhecida.
 import { traseiroExemplo } from '../src/core/samples.js';
-import { lerPeca, lerDPI } from '../src/core/scan.js';
+import { lerPeca, lerDPI, detectarRegua } from '../src/core/scan.js';
 import { bbox, dist } from '../src/core/geom.js';
 
 export function renderizar(polys, Wmm, Hmm, dpi, { fundo = [18, 18, 18], cor = [150, 100, 60], ruido = 10, borrao = true } = {}) {
@@ -71,6 +71,16 @@ export function testarScanner(ok) {
   const perna = r.contour.filter(([x, y]) => y > b.y0 + 30); // parte alta do L
   const xm = perna.reduce((s, p) => s + p[0], 0) / perna.length;
   ok(xm > (b.x0 + b.x1) / 2, `espelhamento: a perna alta do "L" passou para a direita (${xm.toFixed(1)} > ${((b.x0 + b.x1) / 2).toFixed(1)})`);
+  // régua: traços de 1 mm (0,2 mm de largura), maiores a cada 5 e 10 mm, faixa prateada
+  {
+    const tracos = [{ pts: [[10, 95], [190, 95], [190, 110], [10, 110]], cor: null }];
+    for (let k = 0; k <= 170; k++) { const h = k % 10 === 0 ? 6 : k % 5 === 0 ? 4.5 : 3; tracos.push({ pts: [[15 + k, 110 - h], [15.2 + k, 110 - h], [15.2 + k, 110], [15 + k, 110]] }); }
+    const regua = renderizar([{ pts: [[10, 95], [190, 95], [190, 110], [10, 110]] }], 200, 130, 300, { fundo: [15, 15, 15], cor: [190, 190, 195], ruido: 6 });
+    const tr2 = renderizar(tracos.slice(1), 200, 130, 300, { fundo: [255, 255, 255], cor: [0, 0, 0], ruido: 0 });
+    for (let i = 0; i < regua.data.length; i += 4) if (tr2.data[i] < 128 && regua.data[i] > 100) { regua.data[i] = regua.data[i + 1] = regua.data[i + 2] = 40; }
+    const rg = detectarRegua(regua);
+    ok(rg && Math.abs(rg.dpi - 300) < 1.5, `régua detectada sozinha: ${rg ? rg.dpi.toFixed(2) : 'não achou'} dpi (real 300)`);
+  }
   // leitura de DPI de um PNG com pHYs (300 dpi = 11811 px/m)
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 9, 0x70, 0x48, 0x59, 0x73, 0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1, 0, 0, 0, 0]);
   const dpi = lerDPI(png.buffer);

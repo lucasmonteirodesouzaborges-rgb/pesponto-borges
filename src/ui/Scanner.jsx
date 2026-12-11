@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { lerDPI, lerPeca } from '../core/scan.js';
+import { lerDPI, lerPeca, detectarRegua } from '../core/scan.js';
 import { centerPiece, uid } from '../core/samples.js';
 
 // Tela de leitura de peça escaneada
@@ -14,10 +14,15 @@ export default function Scanner({ onUsar, onFechar }) {
   const [res, setRes] = useState(null);
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  const [suave, setSuave] = useState(0.3);
+  const [reguaAuto, setReguaAuto] = useState(null); // {dpi} | 'buscando' | null
   const cv = useRef(null);
   const fileRef = useRef(null);
 
-  const mmPorPxDPI = img?.dpi ? 25.4 / img.dpi.x : null;
+  const autoOk = reguaAuto && reguaAuto !== 'buscando';
+  const difAuto = autoOk && img?.dpi ? (reguaAuto.dpi / img.dpi.x - 1) * 100 : null;
+  // ordem de confiança: régua marcada à mão > régua lida sozinha (se o arquivo não tem DPI ou discorda) > DPI do arquivo
+  const mmPorPxDPI = img?.dpi && !(difAuto !== null && Math.abs(difAuto) > 0.5) ? 25.4 / img.dpi.x : autoOk ? 1 / reguaAuto.pxPorMm : img?.dpi ? 25.4 / img.dpi.x : null;
   const mmPorPxRegua = regua.length === 2 && reguaMm > 0 ? reguaMm / Math.hypot(regua[1][0] - regua[0][0], regua[1][1] - regua[0][1]) : null;
   const mmPorPx = mmPorPxRegua || mmPorPxDPI;
   const difRegua = mmPorPxRegua && mmPorPxDPI ? ((mmPorPxRegua / mmPorPxDPI) - 1) * 100 : null;
@@ -26,7 +31,7 @@ export default function Scanner({ onUsar, onFechar }) {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    setErro(''); setRes(null); setRegua([]); setClique(null); setLimiar(null);
+    setErro(''); setRes(null); setRegua([]); setClique(null); setLimiar(null); setReguaAuto(null);
     if (/tif/i.test(f.type) || /\.tiff?$/i.test(f.name)) { setErro('O navegador não abre TIFF. No programa do scanner, salve em PNG (melhor) ou JPG de qualidade máxima.'); return; }
     try {
       const buf = await f.arrayBuffer();
@@ -36,7 +41,10 @@ export default function Scanner({ onUsar, onFechar }) {
       c.width = bmp.width; c.height = bmp.height;
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(bmp, 0, 0);
-      setImg({ data: ctx.getImageData(0, 0, c.width, c.height), bmp, nome: f.name.replace(/\.[^.]+$/, ''), dpi });
+      const data = ctx.getImageData(0, 0, c.width, c.height);
+      setImg({ data, bmp, nome: f.name.replace(/\.[^.]+$/, ''), dpi });
+      setReguaAuto('buscando');
+      setTimeout(() => { try { setReguaAuto(detectarRegua(data)); } catch { setReguaAuto(null); } }, 50);
     } catch (err) { setErro('Não consegui abrir a imagem: ' + err.message); }
   };
 
@@ -46,14 +54,14 @@ export default function Scanner({ onUsar, onFechar }) {
     setOcupado(true);
     const t = setTimeout(() => {
       try {
-        const r = lerPeca(img.data, { mmPorPx, limiar, escolher: clique, espelhar: face === 'cima' });
+        const r = lerPeca(img.data, { mmPorPx, limiar, escolher: clique, espelhar: face === 'cima', suave });
         setRes(r); setErro('');
-        if (limiar === null) setLimiar(Math.round(r.limiar));
+        if (limiar === null && r.metodo === 'fundo') setLimiar(Math.round(r.limiar));
       } catch (err) { setRes(null); setErro(err.message); }
       setOcupado(false);
     }, 30);
     return () => clearTimeout(t);
-  }, [img, mmPorPx, limiar, clique, face]);
+  }, [img, mmPorPx, limiar, clique, face, suave]);
 
   // desenho da imagem + contorno encontrado
   useEffect(() => {
@@ -115,8 +123,12 @@ export default function Scanner({ onUsar, onFechar }) {
           <div className="space-y-3 text-sm">
             <div>
               <div className="font-semibold">1. Medida (escala)</div>
-              {img.dpi ? <div>Resolução gravada na imagem: <b>{Math.round(img.dpi.x)} dpi</b> ({(25.4 / img.dpi.x).toFixed(4)} mm por pixel)</div>
-                : <div className="text-amber-800">A imagem não tem a resolução gravada. Meça pela régua (obrigatório).</div>}
+              {img.dpi ? <div>Resolução gravada na imagem: <b>{Math.round(img.dpi.x)} dpi</b></div>
+                : <div className="text-slate-600">A imagem não tem a resolução gravada.</div>}
+              {reguaAuto === 'buscando' && <div className="text-slate-500">Procurando a régua na imagem…</div>}
+              {autoOk && <div className={difAuto !== null && Math.abs(difAuto) > 0.5 ? 'text-amber-800' : 'text-green-800'}>Régua lida sozinha: <b>{reguaAuto.dpi.toFixed(1)} dpi</b>{difAuto !== null ? (Math.abs(difAuto) > 0.5 ? ` (diferente do arquivo em ${difAuto.toFixed(1)}%: usando a régua)` : ' (confere com o arquivo)') : ' (usando esta)'}</div>}
+              {reguaAuto === null && !img.dpi && <div className="text-amber-800">Não achei a régua sozinho. Marque pela régua (obrigatório).</div>}
+              {mmPorPx && <div className="text-xs text-slate-500">Escala em uso: {(mmPorPx).toFixed(5)} mm por pixel{mmPorPxRegua ? ' (régua marcada à mão)' : ''}</div>}
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <button className={modo === 'regua' ? 'btn-p' : 'btn'} onClick={() => { setModo(modo === 'regua' ? 'peca' : 'regua'); setRegua([]); }}>{modo === 'regua' ? 'Marcando régua…' : 'Conferir pela régua'}</button>
                 {modo === 'regua' && <label>distância <input type="number" className="w-20 rounded border border-slate-300 px-1" value={reguaMm} onChange={(e) => setReguaMm(+e.target.value)} /> mm</label>}
@@ -130,8 +142,17 @@ export default function Scanner({ onUsar, onFechar }) {
             </div>
             <div>
               <div className="font-semibold">3. Separação do fundo</div>
-              <input type="range" min={5} max={250} value={limiar ?? 50} onChange={(e) => setLimiar(+e.target.value)} className="w-full" />
-              <div className="text-xs text-slate-500">Automático: {res ? Math.round(res.limiar) : '-'}. Se o contorno verde "vazar" para o fundo, aumente; se comer a borda da peça, diminua.</div>
+              {res?.metodo === 'cor' && limiar === null
+                ? <div className="text-xs text-slate-600">Automático pela cor da peça. Se o verde não pegou a peça certa, toque em cima dela. <button className="underline" onClick={() => setLimiar(60)}>Ajustar à mão</button></div>
+                : <>
+                  <input type="range" min={5} max={250} value={limiar ?? 50} onChange={(e) => setLimiar(+e.target.value)} className="w-full" />
+                  <div className="text-xs text-slate-500">Se o contorno verde "vazar" para o fundo, aumente; se comer a borda da peça, diminua. <button className="underline" onClick={() => setLimiar(null)}>Voltar ao automático</button></div>
+                </>}
+            </div>
+            <div>
+              <div className="font-semibold">4. Suavizar a borda: {suave.toFixed(1)} mm</div>
+              <input type="range" min={0} max={1.5} step={0.1} value={suave} onChange={(e) => setSuave(+e.target.value)} className="w-full" />
+              <div className="text-xs text-slate-500">Tira os fiapos do cartão e o serrilhado do corte, para a costura não ficar "tremida". 0,3 mm serve para a maioria. Valores altos arredondam os cantos vivos.</div>
             </div>
             {res && <div className="rounded-md bg-slate-50 p-2">
               <div>Peça: <b>{res.larguraMm.toFixed(1)} × {res.alturaMm.toFixed(1)} mm</b> (meça a peça real e compare)</div>

@@ -223,31 +223,198 @@ export function simplificar(pts, tol) {
   }
 }
 
-// Fluxo completo: imagem -> contorno da maior peça em mm (Y para cima), opcionalmente espelhado
-export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar = false, tolerancia = 0.05 } = {}) {
-  const { width: W, height: H } = img;
-  const { d, claro } = mapaDiferenca(img);
-  const T = limiar ?? limiarOtsu(d);
-  const mask = new Uint8Array(W * H);
-  for (let i = 0; i < d.length; i++) mask[i] = d[i] > T ? 1 : 0;
-  // limpa sujeira pequena: abre 1 pixel (erosão + dilatação)
-  const er = new Uint8Array(W * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; er[i] = mask[i] & mask[i - 1] & mask[i + 1] & mask[i - W] & mask[i + W]; }
-  const op = new Uint8Array(W * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; op[i] = er[i] | er[i - 1] | er[i + 1] | er[i - W] | er[i + W]; }
+// Abertura morfológica (tira fiapos, linhas de costura e sujeira finas)
+function abrir(mask, W, H, r) {
+  let a = mask;
+  for (let k = 0; k < r; k++) {
+    const e = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; e[i] = a[i] & a[i - 1] & a[i + 1] & a[i - W] & a[i + W]; }
+    a = e;
+  }
+  for (let k = 0; k < r; k++) {
+    const d = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; d[i] = a[i] | a[i - 1] | a[i + 1] | a[i - W] | a[i + W]; }
+    a = d;
+  }
+  return a;
+}
+
+const sat = (data, i) => Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+function mediana(arr) { const v = arr.slice().sort((a, b) => a - b); return v[v.length >> 1] ?? 0; }
+
+// Escolhe a peça: pelo toque do usuário ou pela mancha colorida maior (cartão, couro colorido)
+function semente(img, escolher) {
+  const { width: W, height: H, data } = img;
+  const S = new Float32Array(W * H);
+  for (let p = 0, i = 0; p < W * H; p++, i += 4) S[p] = sat(data, i);
+  const T = Math.max(25, limiarOtsu(S));
+  const m = new Uint8Array(W * H);
+  for (let i = 0; i < S.length; i++) m[i] = S[i] > T ? 1 : 0;
+  const op = abrir(m, W, H, 2);
   const { lab, comps } = componentes(op, W, H);
+  if (escolher) {
+    const id = lab[escolher[1] * W + escolher[0]];
+    if (id) return { lab, comp: comps.find((c) => c.id === id) };
+    return { ponto: escolher };
+  }
+  const grandes = comps.filter((c) => c.px > W * H * 0.004 && !c.tocaBorda);
+  return grandes.length ? { lab, comp: grandes[0] } : null;
+}
+
+// Separa peça x fundo pela cor das duas: 0 = cor do fundo em volta, 1 = cor da peça. Borda = 0,5.
+function mascaraPorCor(img, sem, raio = 40) {
+  const { width: W, height: H, data } = img;
+  let x0, y0, x1, y1;
+  const pecaPx = [[], [], []], fundoPx = [[], [], []];
+  if (sem.comp) {
+    ({ x0, y0, x1, y1 } = sem.comp);
+    const passo = Math.max(1, Math.floor(Math.sqrt(sem.comp.px / 4000)));
+    for (let y = y0; y <= y1; y += passo) for (let x = x0; x <= x1; x += passo) {
+      if (sem.lab[y * W + x] === sem.comp.id) { const i = 4 * (y * W + x); pecaPx[0].push(data[i]); pecaPx[1].push(data[i + 1]); pecaPx[2].push(data[i + 2]); }
+    }
+  } else {
+    const [cx, cy] = sem.ponto; x0 = x1 = cx; y0 = y1 = cy;
+    for (let y = cy - 6; y <= cy + 6; y++) for (let x = cx - 6; x <= cx + 6; x++) { const i = 4 * (y * W + x); pecaPx[0].push(data[i]); pecaPx[1].push(data[i + 1]); pecaPx[2].push(data[i + 2]); }
+  }
+  const bx0 = Math.max(0, x0 - raio), by0 = Math.max(0, y0 - raio), bx1 = Math.min(W - 1, x1 + raio), by1 = Math.min(H - 1, y1 + raio);
+  // fundo: anel em volta da caixa da peça
+  for (let y = by0; y <= by1; y += 2) for (let x = bx0; x <= bx1; x += 2) {
+    const dentro = x >= x0 - 4 && x <= x1 + 4 && y >= y0 - 4 && y <= y1 + 4;
+    if (dentro && sem.comp) continue;
+    if (sem.comp && sem.lab[y * W + x] === sem.comp.id) continue;
+    const i = 4 * (y * W + x); fundoPx[0].push(data[i]); fundoPx[1].push(data[i + 1]); fundoPx[2].push(data[i + 2]);
+  }
+  const pc = pecaPx.map(mediana), fc = fundoPx.map(mediana);
+  const v = [pc[0] - fc[0], pc[1] - fc[1], pc[2] - fc[2]], vv = v[0] ** 2 + v[1] ** 2 + v[2] ** 2 || 1;
+  const sPeca = Math.max(pc[0], pc[1], pc[2]) - Math.min(pc[0], pc[1], pc[2]);
+  const mask = new Uint8Array(W * H);
+  // sem limite de caixa quando foi escolhida por toque (a peça pode ser maior que a amostra)
+  const lx0 = sem.comp ? bx0 : 0, ly0 = sem.comp ? by0 : 0, lx1 = sem.comp ? bx1 : W - 1, ly1 = sem.comp ? by1 : H - 1;
+  for (let y = ly0; y <= ly1; y++) for (let x = lx0; x <= lx1; x++) {
+    const p = y * W + x, i = 4 * p;
+    const t = ((data[i] - fc[0]) * v[0] + (data[i + 1] - fc[1]) * v[1] + (data[i + 2] - fc[2]) * v[2]) / vv;
+    // peça colorida: exige um pouco de cor também (linha branca e régua prateada ficam de fora)
+    const okCor = sPeca < 30 || sat(data, i) > sPeca * 0.35;
+    mask[p] = t > 0.5 && okCor ? 1 : 0;
+  }
+  return { mask: abrir(mask, W, H, 2), corPeca: pc, corFundo: fc };
+}
+
+// Fluxo completo: imagem -> contorno da peça em mm (Y para cima), opcionalmente espelhado
+// Suaviza a borda (fiapo do cartão, serrilhado do corte): média gaussiana ao longo do contorno
+export function suavizar(pts, sigmaMm) {
+  if (!sigmaMm || pts.length < 10) return pts;
+  const passo = 0.1, anel = pts.concat([pts[0]]);
+  const seg = [];
+  let L = 0;
+  for (let i = 1; i < anel.length; i++) { const d = dist(anel[i - 1], anel[i]); seg.push(d); L += d; }
+  const n = Math.max(20, Math.round(L / passo));
+  const u = [];
+  let j = 0, acc = 0;
+  for (let k = 0; k < n; k++) {
+    const alvo = (k / n) * L;
+    while (j < seg.length - 1 && acc + seg[j] < alvo) { acc += seg[j]; j++; }
+    const t = seg[j] ? (alvo - acc) / seg[j] : 0;
+    u.push([anel[j][0] + (anel[j + 1][0] - anel[j][0]) * t, anel[j][1] + (anel[j + 1][1] - anel[j][1]) * t]);
+  }
+  const sg = sigmaMm / passo, R = Math.ceil(sg * 3);
+  const w = Array.from({ length: 2 * R + 1 }, (_, i) => Math.exp(-((i - R) ** 2) / (2 * sg * sg)));
+  const ws = w.reduce((a, b) => a + b, 0);
+  return u.map((_, k) => {
+    let x = 0, y = 0;
+    for (let i = -R; i <= R; i++) { const q = u[(k + i + n) % n], c = w[i + R]; x += q[0] * c; y += q[1] * c; }
+    return [x / ws, y / ws];
+  });
+}
+
+export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar = false, tolerancia = 0.05, suave = 0 } = {}) {
+  const { width: W, height: H } = img;
+  let lab, comps, T = limiar, claro = false, metodo = 'fundo';
+  const sem = limiar === null ? semente(img, escolher) : null;
+  if (sem) {
+    // método 1: pela cor da peça (cartão kraft, couro colorido, fundo não uniforme)
+    metodo = 'cor';
+    const r = mascaraPorCor(img, sem);
+    ({ lab, comps } = componentes(r.mask, W, H));
+    T = 0;
+  } else {
+    // método 2: pela diferença para a cor do fundo (fundo liso: preto fosco ou branco)
+    const md = mapaDiferenca(img);
+    claro = md.claro;
+    T = limiar ?? limiarOtsu(md.d);
+    const mask = new Uint8Array(W * H);
+    for (let i = 0; i < md.d.length; i++) mask[i] = md.d[i] > T ? 1 : 0;
+    ({ lab, comps } = componentes(abrir(mask, W, H, 1), W, H));
+  }
   const validos = comps.filter((c) => c.px > 400);
-  if (!validos.length) throw new Error('Não encontrei nenhuma peça na imagem. Confira o fundo (preto fosco ou branco) e o limiar.');
+  if (!validos.length) throw new Error('Não encontrei nenhuma peça na imagem. Toque em cima da peça, ou use fundo liso (preto fosco para peça clara, branco para peça escura).');
   let comp = validos.find((c) => !c.tocaBorda) || validos[0];
   if (escolher) { const id = lab[escolher[1] * W + escolher[0]]; const c = comps.find((q) => q.id === id); if (c) comp = c; }
   const px = contornoSubpixel(lab, comp.id, W, H, comp);
   const mm = px.map(([x, y]) => [(espelhar ? W - 1 - x : x) * mmPorPx, (H - 1 - y) * mmPorPx]);
-  let poly = simplificar(mm, tolerancia);
+  let poly = simplificar(suavizar(mm, suave), tolerancia);
   if (area(poly) < 0) poly = poly.slice().reverse();
   return {
-    contour: poly, limiar: T, fundoClaro: claro, componente: comp,
+    contour: poly, limiar: T, fundoClaro: claro, componente: comp, metodo,
     pecas: validos.length, tocaBorda: comp.tocaBorda,
     larguraMm: (comp.x1 - comp.x0 + 1) * mmPorPx, alturaMm: (comp.y1 - comp.y0 + 1) * mmPorPx,
     contornoPx: px,
   };
+}
+
+// Acha a régua na imagem e mede a distância entre os traços de milímetro.
+// Procura uma faixa (linha ou coluna) com padrão repetido de 5 a 30 pixels e devolve pixels por mm.
+export function detectarRegua(img) {
+  const { width: W, height: H, data } = img;
+  const lum = (x, y) => { const i = 4 * (y * W + x); return 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]; };
+  let melhor = null;
+  const analisa = (sinal) => {
+    const n = sinal.length, m = sinal.reduce((a, b) => a + b, 0) / n;
+    const s = sinal.map((v, i) => (v - m) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1))));
+    const pot = (per) => { let re = 0, im = 0; const w = (2 * Math.PI) / per; for (let i = 0; i < n; i++) { re += s[i] * Math.cos(w * i); im += s[i] * Math.sin(w * i); } return re * re + im * im; };
+    const pers = [];
+    for (let p = 5; p <= 30; p *= 1.004) pers.push(p);
+    const ps = pers.map(pot);
+    let k = 0; ps.forEach((v, i) => { if (v > ps[k]) k = i; });
+    const med = ps.slice().sort((a, b) => a - b)[ps.length >> 1] || 1;
+    // refino fino em volta do pico
+    let bp = pers[k], bv = ps[k];
+    for (let p = pers[k] * 0.995; p <= pers[k] * 1.005; p += pers[k] * 0.0002) { const v = pot(p); if (v > bv) { bv = v; bp = p; } }
+    return { per: bp, forca: bv / med };
+  };
+  const passo = 8, larg = 6;
+  // 1ª etapa: separa as faixas com mais "serrilhado" fino (onde a régua costuma estar)
+  const faixas = [];
+  const pega = (horiz, pos) => {
+    const sinal = [];
+    const N = horiz ? W : H;
+    for (let t = 0; t < N; t++) { let a = 0; for (let k = 0; k < larg; k++) a += horiz ? lum(t, pos + k) : lum(pos + k, t); sinal.push(a / larg); }
+    return sinal;
+  };
+  const serr = (sig) => { let e = 0; for (let i = 2; i < sig.length; i++) e += Math.abs(sig[i] - 2 * sig[i - 1] + sig[i - 2]); return e / sig.length; };
+  for (let y = 0; y + larg < H; y += passo) faixas.push({ horiz: true, pos: y });
+  for (let x = 0; x + larg < W; x += passo) faixas.push({ horiz: false, pos: x });
+  // amostragem rápida do serrilhado (1 em cada 3 pixels ao longo da faixa)
+  for (const f of faixas) {
+    let e = 0, n = 0, prev2 = null, prev = null;
+    const N = f.horiz ? W : H;
+    for (let t = 0; t < N; t += 1) { const v = f.horiz ? lum(t, f.pos) : lum(f.pos, t); if (prev2 !== null) { e += Math.abs(v - 2 * prev + prev2); n++; } prev2 = prev; prev = v; }
+    f.e = e / (n || 1);
+  }
+  faixas.sort((a, b) => b.e - a.e);
+  // 2ª etapa: mede o período só nas melhores faixas
+  for (const f of faixas.slice(0, 24)) {
+    let sig = pega(f.horiz, f.pos);
+    if (sig.length > 2400) sig = sig.slice(0, 2400);
+    const r = analisa(sig);
+    if (!melhor || r.forca > melhor.forca) melhor = { ...r, onde: f.horiz ? 'horizontal' : 'vertical', pos: f.pos };
+  }
+  void serr;
+  // traço de meio milímetro x milímetro: escolhe o que dá um tamanho de scanner possível (até A3)
+  if (melhor) {
+    const cabe = (per) => (W / per) <= 320 && (H / per) <= 450;
+    if (!cabe(melhor.per) && cabe(melhor.per * 2)) melhor.per *= 2;
+  }
+  if (!melhor || melhor.forca < 40) return null;
+  return { pxPorMm: melhor.per, dpi: melhor.per * 25.4, confianca: melhor.forca, onde: melhor.onde, pos: melhor.pos };
 }
