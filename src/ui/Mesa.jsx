@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { transformPts } from '../core/geom.js';
+import { transformPts, bbox } from '../core/geom.js';
 import { seamPaths } from '../core/stitches.js';
 import { placedWindow } from '../core/program.js';
 import { autoNest } from '../core/nest.js';
@@ -197,7 +197,12 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
           {geo.map((g) => {
             const xs = g.contour.map((p) => p[0]), ys = g.contour.map((p) => p[1]);
             const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-            return <text key={g.inst.id} x={PAD + cx} y={ty(cy) + 2.5} textAnchor="middle" fontSize={7} fontWeight={700} fill="#7c2d12" pointerEvents="none">{g.inst.rotulo}</text>;
+            const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+            return (
+              <g key={g.inst.id} pointerEvents="none">
+                <text x={PAD + cx} y={ty(cy) + 2.5} textAnchor="middle" fontSize={7} fontWeight={700} fill="#7c2d12">{g.inst.rotulo}</text>
+                {sel === g.inst.id && <text x={PAD + cx} y={ty(Math.min(...ys)) + 7} textAnchor="middle" fontSize={5} fill="#1d4ed8">{w.toFixed(1)} × {h.toFixed(1)} mm</text>}
+              </g>);
           })}
           <text x={PAD + m.origemX} y={ty(m.origemY) + 10} textAnchor="middle" fontSize={5.5} fill="#dc2626">origem</text>
           <text x={PAD} y={PAD - 4} fontSize={5.5} fill="#64748b">fundo (lado da barra de arraste)</text>
@@ -232,9 +237,12 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
         {selInst ? (
           <div className="card space-y-2">
             <div className="font-semibold">Peça {selInst.rotulo} — {byId[selInst.pieceId]?.nome}</div>
+            {(() => { const b = bbox([byId[selInst.pieceId].contour]); return (
+              <div className="rounded-md bg-slate-100 px-2 py-1 text-sm">Tamanho da peça: <b>{b.w.toFixed(1)} × {b.h.toFixed(1)} mm</b> <span className="text-xs text-slate-500">(sem giro)</span></div>); })()}
+            <div className="text-xs font-semibold text-slate-600">Posição do centro da peça na mesa (não é o tamanho):</div>
             <div className="grid grid-cols-3 gap-2 text-sm">
-              <label className="campo">X (mm)<input type="number" step="0.5" value={selInst.x} onChange={(e) => upd(selInst.id, { x: +e.target.value })} /></label>
-              <label className="campo">Y (mm)<input type="number" step="0.5" value={selInst.y} onChange={(e) => upd(selInst.id, { y: +e.target.value })} /></label>
+              <label className="campo">Da esquerda (mm)<input type="number" step="0.5" value={selInst.x} onChange={(e) => upd(selInst.id, { x: +e.target.value })} /></label>
+              <label className="campo">Da frente (mm)<input type="number" step="0.5" value={selInst.y} onChange={(e) => upd(selInst.id, { y: +e.target.value })} /></label>
               <label className="campo">Giro (°)<input type="number" step="1" value={selInst.rot} onChange={(e) => upd(selInst.id, { rot: +e.target.value })} /></label>
             </div>
             <div className="flex flex-wrap gap-1">
