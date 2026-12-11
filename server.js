@@ -4,7 +4,7 @@ const path = require('path');
 const express = require('express');
 const app = express();
 const dir = __dirname;
-app.get('/api/status', (req, res) => res.json({ ok: true, app: 'pesponto-borges', versao: 'v8' }));
+app.get('/api/status', (req, res) => res.json({ ok: true, app: 'pesponto-borges', versao: 'v9' }));
 app.use(express.static(dir, { index: 'index.html', extensions: ['html'] }));
 app.use((req, res) => res.sendFile(path.join(dir, 'index.html')));
 const port = process.env.PORT || 3000;
