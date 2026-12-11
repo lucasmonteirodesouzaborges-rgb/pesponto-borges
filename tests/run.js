@@ -86,13 +86,16 @@ testarScanner(ok);
 
 // 5. Gabarito
 {
+  const g1 = gerarGabarito(project, {});
+  ok(g1.resumo.placas.join() === 'GABARITO' && g1.resumo.janelas === 4 && !g1.avisos.some((a) => a.includes('miolo')), `placa única (padrão): ${g1.resumo.placas.join()}, ${g1.resumo.janelas} janelas, sem aviso de miolo`);
+  ok(g1.avisos.some((a) => a.includes('calcador passa por cima')), 'placa única: avisa da espessura por causa do calcador');
   const g = gerarGabarito(project, { camadas: 3, corte: 'router' });
   const lido = parseDxf(g.dxf);
   ok(g.resumo.placas.length === 3 && g.resumo.janelas === 4, `gabarito 3 placas: ${g.resumo.placas.join('/')}, ${g.resumo.janelas} janelas, tampa em ${g.resumo.partesTampa} parte(s), ${lido.contours.length} recortes no DXF`);
   ok(g.resumo.partesTampa === 1, 'traseiro com pontas sem costura: tampa inteira, sem miolo solto');
   ok(g.avisos.some((a) => a.includes('provisório')), 'avisa que a placa ainda é provisória');
   const pr = { machine: DEFAULT_MACHINE, pieces: [{ ...ret, seam: {} }], layout: [{ id: 'r', pieceId: ret.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: '1E' }] };
-  const g2 = gerarGabarito(pr, {});
+  const g2 = gerarGabarito(pr, { camadas: 3 });
   ok(g2.resumo.partesTampa > 1 && g2.avisos.some((a) => a.includes('miolo')), `costura fechada: avisa miolo solto (tampa em ${g2.resumo.partesTampa} partes)`);
   let erro = ''; try { gerarGabarito(project, { material: 'policarbonato', corte: 'laser' }); } catch (e) { erro = e.message; }
   ok(erro.includes('Policarbonato'), 'bloqueia policarbonato no laser');

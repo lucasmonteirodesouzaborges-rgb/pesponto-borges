@@ -72,13 +72,13 @@ export default function Exportar({ proj, setProj, programa }) {
         <div className="grid gap-2 sm:grid-cols-2">
           <Sel rotulo="Material" valor={opc.material} onChange={(v) => setO({ material: v })} opcoes={[['acrilico', 'Acrílico'], ['policarbonato', 'Policarbonato']]} desc="Policarbonato: só router." />
           <Sel rotulo="Onde vai cortar" valor={opc.corte} onChange={(v) => setO({ corte: v })} opcoes={[['router', 'Router (fresa)'], ['laser', 'Laser']]} />
-          <Sel rotulo="Montagem" valor={String(opc.camadas)} onChange={(v) => setO({ camadas: +v })} opcoes={[['3', '3 placas: base + encaixe + tampa'], ['2', '2 placas: base com rebaixo + tampa (router)']]} desc="O rebaixo é fresado na profundidade do couro." />
+          <Sel rotulo="Montagem" valor={String(opc.camadas)} onChange={(v) => setO({ camadas: +v })} opcoes={[['1', '1 placa: só a janela da peça (encaixe na pressão)'], ['3', '3 placas: base + encaixe + tampa'], ['2', '2 placas: base com rebaixo + tampa (router)']]} desc={opc.camadas === 1 ? 'A peça entra justa na janela e fica presa pela pressão. Espessura da placa: igual ou um pouco menor que a do couro.' : 'O rebaixo é fresado na profundidade do couro.'} />
           {opc.corte === 'router' && <Num rotulo="Diâmetro da fresa" unid="mm" valor={opc.fresa} onChange={(v) => setO({ fresa: v })} step={0.5} desc="Os cantos internos saem com o raio da fresa." />}
-          <Num rotulo="Rasgo da agulha (base)" unid="mm" valor={opc.rasgoAgulha} onChange={(v) => setO({ rasgoAgulha: v })} step={0.5} desc="Largura do rasgo por onde a agulha atravessa a base." />
-          <Num rotulo="Folga do calcador (tampa)" unid="mm" valor={opc.folgaCalcador} onChange={(v) => setO({ folgaCalcador: v })} step={0.1} desc="Sobra de cada lado do calcador no rasgo da tampa." />
+          {opc.camadas !== 1 && <Num rotulo="Rasgo da agulha (base)" unid="mm" valor={opc.rasgoAgulha} onChange={(v) => setO({ rasgoAgulha: v })} step={0.5} desc="Largura do rasgo por onde a agulha atravessa a base." />}
+          {opc.camadas !== 1 && <Num rotulo="Folga do calcador (tampa)" unid="mm" valor={opc.folgaCalcador} onChange={(v) => setO({ folgaCalcador: v })} step={0.1} desc="Sobra de cada lado do calcador no rasgo da tampa." />}
         </div>
         {gab.erro ? <div className="rounded-md bg-red-50 p-2 text-sm text-red-800">{gab.erro}</div> : (
-          <div className="text-sm text-slate-700">Placas: {gab.resumo?.placas.join(', ')} · {gab.resumo?.largura} × {gab.resumo?.altura} mm · rasgo da tampa {gab.resumo?.rasgoTampa.toFixed(1)} mm · {gab.resumo?.janelas} janela(s) · {gab.resumo?.furos} furo(s)</div>
+          <div className="text-sm text-slate-700">Placas: {gab.resumo?.placas.join(', ')} · {gab.resumo?.largura} × {gab.resumo?.altura} mm{opc.camadas !== 1 ? ` · rasgo da tampa ${gab.resumo?.rasgoTampa.toFixed(1)} mm` : ''} · {gab.resumo?.janelas} janela(s) · {gab.resumo?.furos} furo(s)</div>
         )}
         {gab.avisos?.length > 0 && <ul className="space-y-1 rounded-md bg-amber-50 p-2 text-sm text-amber-900">{gab.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" onClick={baixarDXF} disabled={!gab.dxf} style={{ opacity: gab.dxf ? 1 : 0.5 }}>Baixar DXF do gabarito</button>

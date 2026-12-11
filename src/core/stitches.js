@@ -11,7 +11,7 @@ export const DEFAULT_SEAM = {
   inicio: 0,             // onde começa a volta (0 a 1 do perímetro)
   sentido: 'horario',
   arremate: { tipo: 'vaivem', pontos: 3, passo: 1.5 },
-  folgaJanela: 0.2,      // mm de folga da janela do gabarito sobre o contorno
+  folgaJanela: 0,        // mm de folga da janela do gabarito sobre o contorno (0 = encaixe na pressão)
 };
 
 // pontos ao longo de um caminho em distâncias dadas
@@ -76,11 +76,37 @@ function cutTrechos(poly, trechos) {
   if (full) return [{ pts: poly, closed: true }];
   const ring = poly.concat([poly[0]]);
   const L = length(ring, false);
-  return trechos.filter((t) => t.ate > t.de).map((t) => {
-    const n = Math.max(2, Math.ceil(((t.ate - t.de) * L) / 0.5));
-    const ds = Array.from({ length: n + 1 }, (_, k) => (t.de + ((t.ate - t.de) * k) / n) * L);
-    return { pts: pointsAt(ring, ds), closed: false };
+  const duplo = poly.concat(poly).concat([poly[0]]); // permite trecho que passa pelo ponto de início
+  return trechos.filter((t) => t.ate !== t.de).map((t) => {
+    const ate = t.ate > t.de ? t.ate : t.ate + 1;
+    const n = Math.max(2, Math.ceil(((ate - t.de) * L) / 0.5));
+    const ds = Array.from({ length: n + 1 }, (_, k) => (t.de + ((ate - t.de) * k) / n) * L);
+    return { pts: pointsAt(duplo, ds), closed: false };
   });
+}
+
+// Anel da 1ª linha de costura (o mesmo usado pelos trechos) e a posição de um ponto nele (0 a 1)
+export function anelCostura(piece) {
+  const s = { ...DEFAULT_SEAM, ...piece.seam };
+  const offs = offsetPolygon(piece.contour, -s.distBorda);
+  if (!offs.length) return null;
+  let ring = offs.reduce((m, q) => (Math.abs(area(q)) > Math.abs(area(m)) ? q : m));
+  const cw = area(ring) < 0;
+  if ((s.sentido === 'horario') !== cw) ring = ring.slice().reverse();
+  return rotateStart(ring, s.inicio || 0);
+}
+export function fracaoNoAnel(ring, p) {
+  const anel = ring.concat([ring[0]]);
+  const L = length(anel, false);
+  let melhor = Infinity, pos = 0, acc = 0;
+  for (let i = 1; i < anel.length; i++) {
+    const a = anel[i - 1], b = anel[i], vx = b[0] - a[0], vy = b[1] - a[1], seg = Math.hypot(vx, vy) || 1e-9;
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (seg * seg)));
+    const d = Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy);
+    if (d < melhor) { melhor = d; pos = acc + t * seg; }
+    acc += seg;
+  }
+  return { f: pos / L, distancia: melhor };
 }
 
 // Costuras (caminhos) de uma peça

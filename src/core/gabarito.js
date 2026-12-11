@@ -20,7 +20,7 @@ export const DEFAULT_PLACA = {
 };
 
 export const DEFAULT_OPC = {
-  camadas: 3,          // 3 = base + encaixe + tampa; 2 = base com rebaixo (router) + tampa
+  camadas: 1,          // 1 = só a placa com a janela (peça encaixada na pressão); 3 = base + encaixe + tampa; 2 = base com rebaixo + tampa
   corte: 'router',     // 'router' | 'laser'
   material: 'acrilico',// 'acrilico' | 'policarbonato'
   fresa: 3,            // diâmetro da fresa (router), mm
@@ -107,8 +107,14 @@ export function gerarGabarito(project, opcoes = {}) {
   const rasgoT = uniao(faixa(todasCostura, rasgoTampa));
   const rasgoB = uniao(faixa(todasCostura, o.rasgoAgulha));
 
-  // ilhas soltas na tampa (costura que fecha a volta)
-  const partes = diferenca([contorno], rasgoT);
+  // ilhas soltas na tampa (costura que fecha a volta) - só existe tampa nas montagens de 2 e 3 placas
+  const partes = o.camadas === 1 ? 1 : diferenca([contorno], rasgoT);
+  if (o.camadas === 1) {
+    const dMin = Math.min(...pecas.map((p) => { const pc = byId[p.inst.pieceId]; return pc.seam?.modo === 'dxf' ? Infinity : (pc.seam?.distBorda ?? 1.5); }));
+    const raio = (diamCalc || 6) / 2;
+    if (dMin < raio) avisos.push(`Placa única: a costura fica a ${dMin} mm da borda e o calcador tem raio de ${raio} mm, então o calcador passa por cima da borda da janela. Use placa com espessura igual ou um pouco MENOR que a do couro, para o calcador não bater nem levantar a peça.`);
+    if (pecas.some((p) => (byId[p.inst.pieceId].seam?.folgaJanela ?? 0.2) > 0.1)) avisos.push('Encaixe na pressão: a folga da janela está acima de 0,1 mm (aba Peças e costura). Para a peça ficar presa só pela pressão, comece com 0 mm e ajuste num corte de prova.');
+  }
   if (partes > 1) avisos.push(`A tampa ficou dividida em ${partes} partes: há costura fechando a volta inteira, e o miolo da tampa fica solto. Deixe um trecho sem costura (ponte) em cada peça, ou prenda o miolo com fita/colado na camada de baixo.`);
 
   // conferências de material entre recortes
@@ -125,7 +131,9 @@ export function gerarGabarito(project, opcoes = {}) {
   textos.push({ x: ox + 4, y: oy + 2, h: 3, txt: 'ORIGEM' });
 
   // monta as placas lado a lado no mesmo arquivo
-  const camadas = o.camadas === 2
+  const camadas = o.camadas === 1
+    ? [['GABARITO', { corte: [contorno, ...furos, ...janelas], gravar: true }]]
+    : o.camadas === 2
     ? [['TAMPA', { corte: [contorno, ...furos, ...rasgoT], gravar: true }], ['BASE_COM_REBAIXO', { corte: [contorno, ...furos, ...rasgoB], rebaixo: janelas }]]
     : [['TAMPA', { corte: [contorno, ...furos, ...rasgoT], gravar: true }], ['ENCAIXE', { corte: [contorno, ...furos, ...janelas] }], ['BASE', { corte: [contorno, ...furos, ...rasgoB] }]];
   const linhas = { CORTE: [], GRAVAR: [], REBAIXO: [], REFERENCIA: [] };
@@ -137,6 +145,7 @@ export function gerarGabarito(project, opcoes = {}) {
     (c.rebaixo || []).forEach((p) => linhas.REBAIXO.push({ pts: sh(p), closed: true }));
     if (c.gravar) {
       gravar.forEach((g) => linhas.GRAVAR.push({ pts: sh(g.pts), closed: false }));
+      // rótulos de peça: na placa única ficam fora da janela (em cima dela não dá para gravar)
       textos.forEach((t) => txts.push({ layer: 'GRAVAR', ...t, x: t.x + dx }));
       todasCostura.forEach((q) => linhas.REFERENCIA.push({ pts: sh(q.pts), closed: q.closed }));
     }

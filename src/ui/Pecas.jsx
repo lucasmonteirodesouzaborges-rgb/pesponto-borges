@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { parseDxf } from '../core/dxfImport.js';
 import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
-import { DEFAULT_SEAM, seamStitches } from '../core/stitches.js';
+import { DEFAULT_SEAM, seamStitches, anelCostura, fracaoNoAnel } from '../core/stitches.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
 import Scanner from './Scanner.jsx';
@@ -44,6 +44,7 @@ export default function Pecas({ proj, setProj, irPara }) {
   const [msg, setMsg] = useState(null);
   const [scan, setScan] = useState(false);
   const [alinhar, setAlinhar] = useState(null); // null | [] | [p1] (modo 2 pontos)
+  const [marcar, setMarcar] = useState(null);   // null | [] | [{p,f}] (marcar trecho de costura)
   const fileRef = useRef(null);
   const peca = proj.pieces.find((p) => p.id === selId);
 
@@ -90,6 +91,28 @@ export default function Pecas({ proj, setProj, irPara }) {
     setMsg({ ok: true, t: `Peça girada ${(alvo - ang).toFixed(2)}° para a linha marcada ficar ${Math.abs(alvo) % 180 === 0 ? 'horizontal' : 'vertical'}.` });
   };
 
+  // marcar trecho de costura tocando no começo e no fim
+  const toqueTrecho = (p) => {
+    const ring = anelCostura(peca);
+    if (!ring) return;
+    const r = fracaoNoAnel(ring, p);
+    const pts = [...marcar, { p, f: r.f }];
+    if (pts.length < 2) { setMarcar(pts); return; }
+    const a = pts[0].f, b = pts[1].f;
+    const ida = (b - a + 1) % 1;
+    const tr = ida <= 0.5 ? { de: a, ate: b } : { de: b, ate: a }; // fica com o caminho mais curto entre os dois toques
+    const atuais = (s.trechos || []).filter((t) => !(t.de <= 0 && t.ate >= 1));
+    updSeam({ trechos: [...atuais, tr] });
+    setMarcar(null);
+    setMsg({ ok: true, t: 'Trecho marcado. Se a costura foi para o lado errado da peça, use "Inverter último trecho".' });
+  };
+  const inverterUltimo = () => {
+    const t = s.trechos || [];
+    if (!t.length) return;
+    const u = t[t.length - 1];
+    updSeam({ trechos: [...t.slice(0, -1), { de: u.ate, ate: u.de }] });
+  };
+
   const remover = () => {
     if (!confirm(`Remover a peça "${peca.nome}"? Ela também sai da mesa.`)) return;
     setProj({ ...proj, pieces: proj.pieces.filter((p) => p.id !== selId), layout: proj.layout.filter((l) => l.pieceId !== selId) });
@@ -131,7 +154,7 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
-              <Preview peca={peca} onToque={alinhar ? toque : null} marcas={alinhar || []} />
+              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar || []).map((m) => m.p)} />
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-semibold">Endireitar:</span>
                 <button className="btn" onClick={() => { const a = anguloEndireitar(peca.contour); girarPeca(a); setMsg({ ok: true, t: `Endireitada automaticamente: girada ${a.toFixed(2)}°.` }); }}>Automático</button>
@@ -140,6 +163,13 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <button className="btn" onClick={() => girarPeca(0.5)}>↺ 0,5°</button>
                 <button className="btn" onClick={() => girarPeca(-90)}>↻ 90°</button>
               </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold">Costura:</span>
+                <button className="btn-p" onClick={() => { setAlinhar(null); setMarcar(marcar ? null : []); }}>{marcar ? (marcar.length ? 'Toque no FIM do trecho…' : 'Toque no INÍCIO do trecho…') : '+ Marcar trecho com costura'}</button>
+                <button className="btn" onClick={inverterUltimo}>Inverter último trecho</button>
+                <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
+              </div>
+              {marcar && <div className="mt-1 text-xs text-purple-800">Toque na borda da peça onde a costura começa e depois onde termina. As partes sem trecho ficam sem costura.</div>}
               {alinhar && <div className="mt-1 text-xs text-purple-800">Toque em dois pontos de uma borda que deveria ficar reta (deitada ou em pé). A peça gira para essa borda ficar alinhada.</div>}
               <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho grande = fim · bolinha vermelha = ponto curto demais (menos de 1 mm)</div>
             </div>
@@ -174,12 +204,17 @@ export default function Pecas({ proj, setProj, irPara }) {
                   desc="Tamanho de cada ponto do reforço. Muito curto (abaixo de 1 mm) pode picotar o couro." />}
               </>}
               <Num rotulo="Folga da janela do gabarito" unid="mm" valor={s.folgaJanela} onChange={(v) => updSeam({ folgaJanela: v })} step={0.05} min={0}
-                desc="Quanto a janela do gabarito fica maior que a peça. Encaixe justo: comece com 0,2 mm e confirme num corte de prova." />
+                desc="Quanto a janela do gabarito fica maior que a peça. Encaixe na pressão: 0 mm (ou até -0,1 para apertar mais). Encaixe solto com tampa: 0,2 mm. Confirme sempre num corte de prova." />
             </div>
             {s.modo !== 'dxf' && (
               <div className="card space-y-2">
-                <div className="font-semibold">Trechos com costura</div>
-                <p className="text-xs text-slate-500">0% a 100% = a volta inteira. Para costurar só as bordas compridas (ex.: traseiro), crie dois trechos e deixe as pontas de fora.</p>
+                <div className="font-semibold">Onde tem costura</div>
+                <div className="flex flex-wrap gap-2">
+                  <button className={marcar ? 'btn-p' : 'btn-p'} onClick={() => { setAlinhar(null); setMarcar(marcar ? null : []); }}>{marcar ? (marcar.length ? 'Agora toque no FIM do trecho…' : 'Toque no INÍCIO do trecho…') : '+ Marcar trecho no desenho'}</button>
+                  <button className="btn" onClick={inverterUltimo}>Inverter último trecho</button>
+                  <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
+                </div>
+                <p className="text-xs text-slate-500">Toque na borda da peça (no desenho lá em cima) onde a costura começa e onde termina. Repita para cada trecho. As partes sem trecho ficam sem costura. Os números abaixo são o mesmo trecho em % da volta, para ajuste fino.</p>
                 {trechos.map((t, i) => (
                   <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="w-16 font-semibold">Trecho {i + 1}</span>
@@ -188,10 +223,7 @@ export default function Pecas({ proj, setProj, irPara }) {
                     {trechos.length > 1 && <button className="btn" onClick={() => updSeam({ trechos: trechos.filter((_, k) => k !== i) })}>remover</button>}
                   </div>
                 ))}
-                <div className="flex gap-2">
-                  <button className="btn" onClick={() => updSeam({ trechos: [...trechos, { de: 0.5, ate: 0.9 }] })}>+ trecho</button>
-                  <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
-                </div>
+
               </div>
             )}
             <button className="btn-p w-full" onClick={() => irPara('mesa')}>Próximo: posicionar na mesa →</button>
