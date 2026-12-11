@@ -1,16 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { parseDxf } from '../core/dxfImport.js';
 import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
-import { DEFAULT_SEAM, seamStitches, anelCostura, fracaoNoAnel } from '../core/stitches.js';
+import { DEFAULT_SEAM, seamStitches, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos } from '../core/stitches.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
 import Scanner from './Scanner.jsx';
 
 const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
 
-function Preview({ peca, onToque, marcas = [] }) {
+function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea' }) {
   const s = { ...DEFAULT_SEAM, ...peca.seam };
   const costuras = useMemo(() => { try { return seamStitches(peca); } catch { return []; } }, [peca]);
+  const anel = useMemo(() => { try { return s.modo === 'dxf' ? null : anelCostura(peca); } catch { return null; } }, [peca]);
   const jan = useMemo(() => offsetPolygon(peca.contour, s.folgaJanela || 0), [peca]);
   const b = bbox([peca.contour]);
   const pad = 8;
@@ -21,6 +22,7 @@ function Preview({ peca, onToque, marcas = [] }) {
         {jan.map((j, i) => <path key={i} d={dPath(j, true)} fill="none" stroke="#b45309" strokeWidth={0.3} strokeDasharray="1 1" />)}
         <path d={dPath(peca.contour, true)} fill="#fef3c7" stroke="#92400e" strokeWidth={0.5} />
         {(peca.furos || []).map((f, i) => <path key={i} d={dPath(f, true)} fill="#fff" stroke="#92400e" strokeWidth={0.4} />)}
+        {anel && <path d={dPath(anel, true)} fill="none" stroke="#94a3b8" strokeWidth={0.3} strokeDasharray="0.8 0.8" />}
         {costuras.map((c, i) => (
           <g key={i}>
             <path d={dPath(c.stitches, false)} fill="none" stroke="#1d4ed8" strokeWidth={0.35} />
@@ -32,8 +34,8 @@ function Preview({ peca, onToque, marcas = [] }) {
             {c.stitches.at(-1) && <circle cx={c.stitches.at(-1)[0]} cy={c.stitches.at(-1)[1]} r={1.3} fill="#dc2626" />}
           </g>
         ))}
-        {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={1.6} fill="#9333ea" />)}
-        {marcas.length === 2 && <line x1={marcas[0][0]} y1={marcas[0][1]} x2={marcas[1][0]} y2={marcas[1][1]} stroke="#9333ea" strokeWidth={0.6} />}
+        {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={1.6} fill={corMarca} />)}
+        {marcas.length === 2 && <line x1={marcas[0][0]} y1={marcas[0][1]} x2={marcas[1][0]} y2={marcas[1][1]} stroke={corMarca} strokeWidth={0.6} />}
       </g>
     </svg>
   );
@@ -44,12 +46,38 @@ export default function Pecas({ proj, setProj, irPara }) {
   const [msg, setMsg] = useState(null);
   const [scan, setScan] = useState(false);
   const [alinhar, setAlinhar] = useState(null); // null | [] | [p1] (modo 2 pontos)
-  const [marcar, setMarcar] = useState(null);   // null | [] | [{p,f}] (marcar trecho de costura)
+  const [marcar, setMarcar] = useState(null);   // null | {op:'somar'|'apagar', pts:[{p,f}]}
+  const [hist, setHist] = useState({});         // por peça: lista de trechos anteriores (para Desfazer)
+  const [ultOp, setUltOp] = useState(null);     // {pecaId, antes, op, fa, fb, arco} (para Inverter último)
   const fileRef = useRef(null);
   const peca = proj.pieces.find((p) => p.id === selId);
+  useEffect(() => { setMarcar(null); setAlinhar(null); }, [selId]);
 
   const addPeca = (p) => { setProj({ ...proj, pieces: [...proj.pieces, p] }); setSelId(p.id); };
-  const updSeam = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id === selId ? { ...p, seam: { ...DEFAULT_SEAM, ...p.seam, ...ch } } : p)) });
+  const updSeam = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => {
+    if (p.id !== selId) return p;
+    let extra = {};
+    // mudou partida/sentido/distância: os trechos continuam no mesmo lugar da peça
+    if (!ch.trechos && ('inicio' in ch || 'sentido' in ch || 'distBorda' in ch)) {
+      try { extra = { trechos: remapearTrechos(p, ch) }; } catch { /* mantém */ }
+    }
+    return { ...p, seam: { ...DEFAULT_SEAM, ...p.seam, ...ch, ...extra } };
+  }) });
+  // troca os trechos guardando o anterior para Desfazer
+  const setTrechos = (novo, op) => {
+    const antes = s.trechos || [{ de: 0, ate: 1 }];
+    setHist({ ...hist, [selId]: [...(hist[selId] || []).slice(-29), antes] });
+    if (!op) setUltOp(null);
+    updSeam({ trechos: novo });
+  };
+  const desfazer = () => {
+    const h = hist[selId] || [];
+    if (!h.length) return;
+    setHist({ ...hist, [selId]: h.slice(0, -1) });
+    setUltOp(null);
+    updSeam({ trechos: h[h.length - 1] });
+  };
+  const iniciarModo = (op) => { setAlinhar(null); setMarcar(marcar?.op === op ? null : { op, pts: [] }); };
   const updPeca = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id === selId ? { ...p, ...ch } : p)) });
   const s = peca ? { ...DEFAULT_SEAM, ...peca.seam } : DEFAULT_SEAM;
 
@@ -91,27 +119,45 @@ export default function Pecas({ proj, setProj, irPara }) {
     setMsg({ ok: true, t: `Peça girada ${(alvo - ang).toFixed(2)}° para a linha marcada ficar ${Math.abs(alvo) % 180 === 0 ? 'horizontal' : 'vertical'}.` });
   };
 
-  // marcar trecho de costura tocando no começo e no fim
+  // somar/apagar trecho de costura tocando no começo e no fim
   const toqueTrecho = (p) => {
     const ring = anelCostura(peca);
     if (!ring) return;
     const r = fracaoNoAnel(ring, p);
-    const pts = [...marcar, { p, f: r.f }];
-    if (pts.length < 2) { setMarcar(pts); return; }
-    const a = pts[0].f, b = pts[1].f;
-    const ida = (b - a + 1) % 1;
-    const tr = ida <= 0.5 ? { de: a, ate: b } : { de: b, ate: a }; // fica com o caminho mais curto entre os dois toques
-    const atuais = (s.trechos || []).filter((t) => !(t.de <= 0 && t.ate >= 1));
-    updSeam({ trechos: [...atuais, tr] });
+    if (r.distancia > 8) { setMsg({ ok: false, t: 'Toque mais perto da borda da peça (em cima da linha da costura ou da linha cinza tracejada).' }); return; }
+    const pts = [...marcar.pts, { p, f: r.f }];
+    if (pts.length < 2) { setMarcar({ ...marcar, pts }); return; }
+    const op = marcar.op;
+    const antes = s.trechos || [{ de: 0, ate: 1 }];
+    // somar partindo da volta inteira (sugestão do scanner) = começar do zero só com este trecho
+    const base = op === 'somar' && voltaInteira(antes) ? [] : antes;
+    const arco = arcoCurto(pts[0].f, pts[1].f);
+    const novo = editarTrechos(base, arco, op);
+    setTrechos(novo, op);
+    setUltOp({ pecaId: selId, antes, base, op, arco });
     setMarcar(null);
-    setMsg({ ok: true, t: 'Trecho marcado. Se a costura foi para o lado errado da peça, use "Inverter último trecho".' });
+    setMsg({ ok: true, t: (op === 'apagar' ? 'Trecho apagado.' : 'Trecho marcado.') + ' Se pegou o lado errado da peça, use "Inverter último". Errou? "Desfazer".' + (novo.length === 0 ? ' Atenção: esta peça ficou SEM costura.' : '') });
   };
   const inverterUltimo = () => {
-    const t = s.trechos || [];
-    if (!t.length) return;
-    const u = t[t.length - 1];
-    updSeam({ trechos: [...t.slice(0, -1), { de: u.ate, ate: u.de }] });
+    if (!ultOp || ultOp.pecaId !== selId) return;
+    const arco = { de: ultOp.arco.ate, ate: ultOp.arco.de }; // o outro lado da peça entre os mesmos dois toques
+    updSeam({ trechos: editarTrechos(ultOp.base, arco, ultOp.op) });
+    setUltOp({ ...ultOp, arco });
   };
+  const podeDesfazer = (hist[selId] || []).length > 0;
+  const podeInverter = ultOp && ultOp.pecaId === selId;
+  const botoesCostura = (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <button className={marcar?.op === 'apagar' ? 'btn-p' : 'btn'} style={marcar?.op === 'apagar' ? { background: '#dc2626', borderColor: '#dc2626' } : { color: '#b91c1c' }} onClick={() => iniciarModo('apagar')}>
+        {marcar?.op === 'apagar' ? (marcar.pts.length ? 'Toque no FIM do que vai apagar…' : 'Toque no INÍCIO do que vai apagar…') : '− Apagar trecho'}</button>
+      <button className={marcar?.op === 'somar' ? 'btn-p' : 'btn'} onClick={() => iniciarModo('somar')}>
+        {marcar?.op === 'somar' ? (marcar.pts.length ? 'Toque no FIM do trecho…' : 'Toque no INÍCIO do trecho…') : '+ Adicionar trecho'}</button>
+      <button className="btn" disabled={!podeInverter} style={!podeInverter ? { opacity: 0.4 } : null} onClick={inverterUltimo}>⇄ Inverter último</button>
+      <button className="btn" disabled={!podeDesfazer} style={!podeDesfazer ? { opacity: 0.4 } : null} onClick={desfazer}>↶ Desfazer</button>
+      <button className="btn" onClick={() => setTrechos([{ de: 0, ate: 1 }])}>Volta inteira</button>
+      <button className="btn" onClick={() => setTrechos([])}>Sem costura</button>
+    </div>
+  );
 
   const remover = () => {
     if (!confirm(`Remover a peça "${peca.nome}"? Ela também sai da mesa.`)) return;
@@ -154,7 +200,7 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
-              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar || []).map((m) => m.p)} />
+              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar?.pts || []).map((m) => m.p)} corMarca={!alinhar && marcar?.op === 'apagar' ? '#dc2626' : '#9333ea'} />
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-semibold">Endireitar:</span>
                 <button className="btn" onClick={() => { const a = anguloEndireitar(peca.contour); girarPeca(a); setMsg({ ok: true, t: `Endireitada automaticamente: girada ${a.toFixed(2)}°.` }); }}>Automático</button>
@@ -163,13 +209,13 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <button className="btn" onClick={() => girarPeca(0.5)}>↺ 0,5°</button>
                 <button className="btn" onClick={() => girarPeca(-90)}>↻ 90°</button>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-semibold">Costura:</span>
-                <button className="btn-p" onClick={() => { setAlinhar(null); setMarcar(marcar ? null : []); }}>{marcar ? (marcar.length ? 'Toque no FIM do trecho…' : 'Toque no INÍCIO do trecho…') : '+ Marcar trecho com costura'}</button>
-                <button className="btn" onClick={inverterUltimo}>Inverter último trecho</button>
-                <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
-              </div>
-              {marcar && <div className="mt-1 text-xs text-purple-800">Toque na borda da peça onde a costura começa e depois onde termina. As partes sem trecho ficam sem costura.</div>}
+              {s.modo !== 'dxf' && <div className="mt-2">
+                <div className="mb-1 text-sm font-semibold">Costura: <span className="font-normal text-slate-500">o scanner já sugere a volta inteira. Normalmente é só <b>apagar</b> onde não costura.</span></div>
+                {botoesCostura}
+              </div>}
+              {marcar && <div className={`mt-1 text-xs ${marcar.op === 'apagar' ? 'text-red-700' : 'text-purple-800'}`}>{marcar.op === 'apagar'
+                ? 'Toque na borda onde começa a parte SEM costura e depois onde ela termina. Apaga o caminho mais curto entre os dois toques (se pegar o lado errado, "Inverter último").'
+                : 'Toque na borda onde a costura começa e depois onde termina. Pode tocar em cima da linha cinza tracejada (onde hoje não tem costura).'}</div>}
               {alinhar && <div className="mt-1 text-xs text-purple-800">Toque em dois pontos de uma borda que deveria ficar reta (deitada ou em pé). A peça gira para essa borda ficar alinhada.</div>}
               <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho grande = fim · bolinha vermelha = ponto curto demais (menos de 1 mm)</div>
             </div>
@@ -209,18 +255,15 @@ export default function Pecas({ proj, setProj, irPara }) {
             {s.modo !== 'dxf' && (
               <div className="card space-y-2">
                 <div className="font-semibold">Onde tem costura</div>
-                <div className="flex flex-wrap gap-2">
-                  <button className={marcar ? 'btn-p' : 'btn-p'} onClick={() => { setAlinhar(null); setMarcar(marcar ? null : []); }}>{marcar ? (marcar.length ? 'Agora toque no FIM do trecho…' : 'Toque no INÍCIO do trecho…') : '+ Marcar trecho no desenho'}</button>
-                  <button className="btn" onClick={inverterUltimo}>Inverter último trecho</button>
-                  <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
-                </div>
-                <p className="text-xs text-slate-500">Toque na borda da peça (no desenho lá em cima) onde a costura começa e onde termina. Repita para cada trecho. As partes sem trecho ficam sem costura. Os números abaixo são o mesmo trecho em % da volta, para ajuste fino.</p>
+                {botoesCostura}
+                <p className="text-xs text-slate-500">Use os botões e toque na borda da peça no desenho lá em cima. Azul = tem costura · cinza tracejado = sem costura. Os números abaixo são os mesmos trechos em % da volta, para ajuste fino.</p>
+                {trechos.length === 0 && <div className="rounded bg-red-50 p-2 text-sm text-red-800">Esta peça está <b>sem costura</b>. Ela vai para a mesa e para o gabarito, mas a máquina não costura nada nela.</div>}
                 {trechos.map((t, i) => (
                   <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="w-16 font-semibold">Trecho {i + 1}</span>
                     de <input type="number" className="w-20 rounded border border-slate-300 px-1 py-1" value={Math.round(t.de * 1000) / 10} onChange={(e) => setTrecho(i, { de: Math.min(1, Math.max(0, +e.target.value / 100)) })} />%
                     até <input type="number" className="w-20 rounded border border-slate-300 px-1 py-1" value={Math.round(t.ate * 1000) / 10} onChange={(e) => setTrecho(i, { ate: Math.min(1, Math.max(0, +e.target.value / 100)) })} />%
-                    {trechos.length > 1 && <button className="btn" onClick={() => updSeam({ trechos: trechos.filter((_, k) => k !== i) })}>remover</button>}
+                    <button className="btn" onClick={() => setTrechos(trechos.filter((_, k) => k !== i))}>remover</button>
                   </div>
                 ))}
 

@@ -7,7 +7,7 @@ import { writeDST } from '../src/core/dst.js';
 import { writeDXF } from '../src/core/dxfExport.js';
 import { parseDxf } from '../src/core/dxfImport.js';
 import { autoNest } from '../src/core/nest.js';
-import { seamStitches } from '../src/core/stitches.js';
+import { seamStitches, editarTrechos, remapearTrechos, anelCostura, pontoNoAnel, fracaoNoAnel, arcoCurto } from '../src/core/stitches.js';
 import { length, girarPts, anguloEndireitar } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
 import { gerarGabarito } from '../src/core/gabarito.js';
@@ -74,6 +74,46 @@ try {
 const dxf = writeDXF({ linhas: { JANELA: [{ pts: ret.contour, closed: true }], COSTURA: [{ pts: s1.pts, closed: true }] } });
 const back = parseDxf(dxf);
 ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.contours.length} contorno, ${back.seams.length} costura`);
+
+
+// ---- Apagar / somar trechos ----
+{
+  const r = retanguloExemplo(100, 40);
+  const quase = (a, b) => Math.abs(a - b) < 1e-6;
+  let t = editarTrechos([{ de: 0, ate: 1 }], { de: 0.1, ate: 0.2 }, 'apagar');
+  ok(t.length === 1 && quase(t[0].de, 0.2) && quase(t[0].ate, 0.1), `apagar no meio da volta inteira vira 1 trecho que passa pelo início (sem corte de linha à toa): ${JSON.stringify(t)}`);
+  t = editarTrechos(t, { de: 0.5, ate: 0.6 }, 'apagar');
+  ok(t.length === 2, `apagar 2º pedaço: 2 trechos (${JSON.stringify(t)})`);
+  t = editarTrechos(t, { de: 0.05, ate: 0.65 }, 'somar');
+  ok(t.length === 1 && quase(t[0].de, 0) && quase(t[0].ate, 1), 'somar por cima dos buracos volta à volta inteira');
+  t = editarTrechos([{ de: 0.2, ate: 0.4 }], { de: 0.9, ate: 0.1 }, 'apagar');
+  ok(t.length === 1 && quase(t[0].de, 0.2), 'apagar trecho que passa pelo início não mexe no resto');
+  t = editarTrechos([{ de: 0.2, ate: 0.4 }], { de: 0, ate: 1 }, 'apagar');
+  ok(t.length === 0, 'apagar tudo = sem costura');
+  const pc = { ...r, seam: { ...r.seam, trechos: editarTrechos([{ de: 0, ate: 1 }], arcoCurto(0.3, 0.45), 'apagar') } };
+  const sc = seamStitches(pc);
+  ok(sc.length === 1 && !sc[0].closed, `costura com 1 buraco = 1 costura aberta (${sc.length})`);
+  const L = length(sc[0].pts, false);
+  ok(Math.abs(L - 0.85 * 268) < 1.5, `comprimento costurado 85% da volta: ${L.toFixed(1)} mm`);
+  // trechos ficam no mesmo lugar ao mudar partida/sentido/distância
+  const pc2 = { ...r, seam: { ...r.seam, trechos: [{ de: 0.1, ate: 0.3 }] } };
+  const a0 = anelCostura(pc2), pA = pontoNoAnel(a0, 0.1), pB = pontoNoAnel(a0, 0.3);
+  for (const ch of [{ inicio: 0.37 }, { sentido: 'antihorario' }, { distBorda: 2.5 }]) {
+    const tr2 = remapearTrechos(pc2, ch);
+    const pn = { ...pc2, seam: { ...pc2.seam, ...ch, trechos: tr2 } };
+    const an = anelCostura(pn);
+    const ini = pontoNoAnel(an, tr2[0].de), fim = pontoNoAnel(an, tr2[0].ate);
+    const [eA, eB] = ch.sentido ? [pB, pA] : [pA, pB];
+    const d = Math.max(Math.hypot(ini[0] - eA[0], ini[1] - eA[1]), Math.hypot(fim[0] - eB[0], fim[1] - eB[1]));
+    ok(d < 1.5, `trecho fica no lugar ao mudar ${Object.keys(ch)[0]} (desvio ${d.toFixed(2)} mm)`);
+    const len = length(seamStitches(pn)[0].pts, false);
+    ok(Math.abs(len - length(seamStitches(pc2)[0].pts, false)) < 4, `  e com o mesmo tamanho (${len.toFixed(1)} mm)`);
+  }
+  // peça sem costura gera aviso
+  const projSem = { pieces: [{ ...r, seam: { ...r.seam, trechos: [] } }], layout: [{ pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] };
+  const prS = buildProgram(projSem, { ...DEFAULT_MACHINE });
+  ok(prS.avisos.some((a) => a.includes('sem nenhum trecho')), 'aviso de peça sem costura');
+}
 
 testarScanner(ok);
 

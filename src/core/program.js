@@ -75,7 +75,10 @@ export function buildProgram(project) {
     const seams = seamStitches(pc).filter((q) => q.stitches.length > 1)
       .map((q) => ({ ...q, stitches: transformPts(q.stitches, inst), inst }));
     return { inst, seams };
-  }).filter((g) => g && g.seams.length);
+  });
+  const semCostura = groups.filter((g) => g && !g.seams.length).map((g) => g.inst.rotulo || '');
+  if (semCostura.length) avisos.push(`Peça(s) ${semCostura.join(', ')} sem nenhum trecho de costura: a máquina não costura nada nela(s). Se foi sem querer, use "Volta inteira" ou "Desfazer" em Peças e costura.`);
+  groups.splice(0, groups.length, ...groups.filter((g) => g && g.seams.length));
 
   // ordem: vizinho mais próximo a partir da origem (por peça, depois por costura)
   const origin = [m.origemX, m.origemY];

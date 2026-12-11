@@ -133,3 +133,87 @@ export function seamStitches(piece) {
   const s = { ...DEFAULT_SEAM, ...piece.seam };
   return seamPaths(piece).map((q) => ({ ...q, stitches: stitchPath(q.pts, q.closed, s) }));
 }
+
+// ---------- Edição de trechos (somar / apagar) ----------
+// Trecho = {de, ate} em fração da volta (0 a 1). Se ate < de, o trecho passa pelo ponto de partida.
+const EPS_T = 1e-4;
+function paraIntervalos(trechos) {
+  const iv = [];
+  for (const t of trechos || []) {
+    if (t.de <= EPS_T && t.ate >= 1 - EPS_T) { iv.push([0, 1]); continue; }
+    if (Math.abs(t.ate - t.de) < EPS_T) continue;
+    if (t.ate > t.de) iv.push([t.de, t.ate]);
+    else { iv.push([t.de, 1]); iv.push([0, t.ate]); }
+  }
+  return unirIntervalos(iv);
+}
+function unirIntervalos(iv) {
+  const o = iv.filter((a) => a[1] - a[0] > EPS_T).sort((a, b) => a[0] - b[0]);
+  const r = [];
+  for (const a of o) {
+    const u = r[r.length - 1];
+    if (u && a[0] <= u[1] + EPS_T) u[1] = Math.max(u[1], a[1]);
+    else r.push([a[0], a[1]]);
+  }
+  return r;
+}
+function subtrairIntervalos(iv, corte) {
+  let r = iv;
+  for (const [c0, c1] of corte) {
+    const n = [];
+    for (const [a, b] of r) {
+      if (c1 <= a || c0 >= b) { n.push([a, b]); continue; }
+      if (c0 > a) n.push([a, c0]);
+      if (c1 < b) n.push([c1, b]);
+    }
+    r = n;
+  }
+  return r.filter((a) => a[1] - a[0] > EPS_T);
+}
+function paraTrechos(iv) {
+  if (!iv.length) return [];
+  if (iv.length === 1 && iv[0][0] <= EPS_T && iv[0][1] >= 1 - EPS_T) return [{ de: 0, ate: 1 }];
+  const r = iv.map(([a, b]) => ({ de: a, ate: b }));
+  // junta o pedaço que termina no fim da volta com o que começa no início: uma costura só, sem corte de linha à toa
+  if (r.length > 1 && r[0].de <= EPS_T && r[r.length - 1].ate >= 1 - EPS_T) {
+    const ult = r.pop(), pri = r.shift();
+    r.push({ de: ult.de, ate: pri.ate });
+  }
+  return r;
+}
+export function voltaInteira(trechos) {
+  const iv = paraIntervalos(trechos);
+  return iv.length === 1 && iv[0][0] <= EPS_T && iv[0][1] >= 1 - EPS_T;
+}
+// op: 'somar' | 'apagar'; arco: {de, ate} (pode passar pelo início)
+export function editarTrechos(trechos, arco, op) {
+  const base = paraIntervalos(trechos);
+  const a = paraIntervalos([arco]);
+  return paraTrechos(op === 'apagar' ? subtrairIntervalos(base, a) : unirIntervalos([...base, ...a]));
+}
+// arco mais curto entre duas frações (e o outro, para "inverter")
+export function arcoCurto(fa, fb) {
+  const ida = (((fb - fa) % 1) + 1) % 1;
+  return ida <= 0.5 ? { de: fa, ate: fb } : { de: fb, ate: fa };
+}
+
+export function pontoNoAnel(ring, f) {
+  const anel = ring.concat([ring[0]]);
+  const L = length(anel, false);
+  return pointsAt(anel, [((((f % 1) + 1) % 1) * L)])[0];
+}
+// Mantém os trechos no MESMO lugar da peça quando muda ponto de partida, sentido ou distância da borda
+export function remapearTrechos(pecaAntes, seamNovo) {
+  const sA = { ...DEFAULT_SEAM, ...pecaAntes.seam };
+  const tr = sA.trechos || [{ de: 0, ate: 1 }];
+  if (voltaInteira(tr) || !tr.length) return tr;
+  const rA = anelCostura(pecaAntes);
+  const rN = anelCostura({ ...pecaAntes, seam: { ...sA, ...seamNovo } });
+  if (!rA || !rN) return tr;
+  const inv = (seamNovo.sentido || sA.sentido) !== sA.sentido;
+  return tr.map((t) => {
+    const de = fracaoNoAnel(rN, pontoNoAnel(rA, t.de)).f;
+    const ate = fracaoNoAnel(rN, pontoNoAnel(rA, t.ate)).f;
+    return inv ? { de: ate, ate: de } : { de, ate };
+  });
+}
