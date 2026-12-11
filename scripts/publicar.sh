@@ -9,4 +9,4 @@ cp -r dist/. "$DEST"/
 cp scripts/publicado-server.js "$DEST"/server.js
 cp scripts/publicado-package.json "$DEST"/package.json
 printf 'node_modules/\n' > "$DEST"/.gitignore
-(cd "$DEST" && npm install --no-audit --no-fund >/dev/null && git add -A && git commit -m "Site publicado" && git push origin publicado)
+(cd "$DEST" && npm install --no-audit --no-fund >/dev/null && git add -A && git commit -m "Site publicado" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -m "Claude-Session: https://claude.ai/code/session_01AmASsZQNjUXN5mXPCKSQn4" && git push origin publicado)
