@@ -1,7 +1,7 @@
 // Encaixe automático: posiciona as peças na área de costura, da frente para o fundo, da esquerda para a direita.
 import { bbox, intersectionArea, offsetPolygon, transformPts } from './geom.js';
 import { DEFAULT_SEAM } from './stitches.js';
-import { DEFAULT_MACHINE } from './program.js';
+import { DEFAULT_MACHINE, areaUtil } from './program.js';
 
 function windowOf(piece) {
   const s = { ...DEFAULT_SEAM, ...piece.seam };
@@ -12,7 +12,7 @@ function windowOf(piece) {
 // tenta colocar uma lista de {piece, mirror, rotulo}; devolve posições e as que não couberam
 export function autoNest(items, machine, step = 2) {
   const m = { ...DEFAULT_MACHINE, ...machine };
-  const lim = { x0: m.margem, y0: m.margem, x1: m.areaX - m.margem, y1: m.areaY - m.margem - (m.faixaBarra || 0) };
+  const lim = areaUtil(m);
   const placed = []; // {poly(expandido), bb}
   const out = [], sobra = [];
   for (const it of items) {

@@ -25,6 +25,37 @@ export const DEFAULT_MACHINE = {
   espacoJanelas: 6,      // distância mínima entre janelas do gabarito, mm
 };
 
+// Placa do gabarito = encaixe de acrílico que entra justo no REBAIXO do quadro da máquina.
+export const DEFAULT_PLACA = {
+  cadastrada: false, // vira true quando as medidas do rebaixo forem conferidas
+  largura: 200,      // largura do rebaixo (esquerda-direita), mm
+  altura: 150,       // profundidade do rebaixo (frente-fundo), mm
+  raioCanto: 10,     // raio dos cantos do rebaixo, mm
+  espessura: 3,      // profundidade do rebaixo = espessura da chapa, mm
+  agulhaX: 100,      // máquina na origem: da borda ESQUERDA do rebaixo até a agulha, mm
+  agulhaY: 50,       // máquina na origem: da borda da FRENTE do rebaixo até a agulha, mm
+  folga: 0.1,        // a placa sai menor que o rebaixo esta medida em cada lado (encaixe justo), mm
+  bordaMin: 6,       // material mínimo entre a janela e a borda da placa, mm
+  furos: '',         // "x;y;diâmetro" por linha (pinos/parafusos), medidos do canto esquerdo-frente do rebaixo
+};
+// placa com a posição na mesa (x0,y0 = canto esquerdo-frente do rebaixo; mesmo sistema da área de costura)
+export function placaDaMaquina(machine) {
+  const m = { ...DEFAULT_MACHINE, ...machine };
+  const salvo = m.placa && m.placa.agulhaX !== undefined ? m.placa : {}; // modelo antigo (placa da área toda) é descartado
+  const pl = { ...DEFAULT_PLACA, ...salvo };
+  const x0 = m.origemX - pl.agulhaX, y0 = m.origemY - pl.agulhaY;
+  return { ...pl, x0, y0, x1: x0 + pl.largura, y1: y0 + pl.altura };
+}
+// onde as JANELAS podem ficar: dentro da placa, com a borda mínima, e dentro da área da máquina
+export function areaUtil(machine) {
+  const m = { ...DEFAULT_MACHINE, ...machine };
+  const a = { x0: m.margem, y0: m.margem, x1: m.areaX - m.margem, y1: m.areaY - m.margem - (m.faixaBarra || 0) };
+  const pl = placaDaMaquina(m);
+  if (!pl.cadastrada) return a;
+  const b = pl.bordaMin + (pl.folga || 0);
+  return { x0: Math.max(a.x0, pl.x0 + b), y0: Math.max(a.y0, pl.y0 + b), x1: Math.min(a.x1, pl.x1 - b), y1: Math.min(a.y1, pl.y1 - b) };
+}
+
 // Polígonos da peça já posicionada na mesa
 export function placedContour(piece, inst) {
   return transformPts(piece.contour, inst);
@@ -48,9 +79,9 @@ export function checkLayout(project) {
   project.layout.forEach((inst, i) => {
     if (!polys[i].length) return;
     const b = bbox(polys[i]);
-    const lim = { x0: m.margem, y0: m.margem, x1: m.areaX - m.margem, y1: m.areaY - m.margem - (m.faixaBarra || 0) };
+    const lim = areaUtil(m);
     const tol = 0.15;
-    if (b.x0 < lim.x0 - tol || b.y0 < lim.y0 - tol || b.x1 > lim.x1 + tol || b.y1 > lim.y1 + tol) probs[inst.id] = 'fora da área';
+    if (b.x0 < lim.x0 - tol || b.y0 < lim.y0 - tol || b.x1 > lim.x1 + tol || b.y1 > lim.y1 + tol) probs[inst.id] = placaDaMaquina(m).cadastrada ? 'fora da placa do gabarito (ou sem a borda mínima)' : 'fora da área';
     for (let j = 0; j < i; j++) {
       if (!polys[j].length) continue;
       const a = offsetPolygon(polys[i][0], m.espacoJanelas / 2, false);

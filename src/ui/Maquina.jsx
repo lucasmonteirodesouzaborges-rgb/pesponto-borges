@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { DEFAULT_MACHINE } from '../core/program.js';
+import { DEFAULT_MACHINE, placaDaMaquina } from '../core/program.js';
 import { testPrograms } from '../core/samples.js';
 import { writeDST } from '../core/dst.js';
 import { baixar, listarMaquinas, ativarMaquina, removerMaquina } from '../store.js';
 import { Num, Sel, Check } from './Campo.jsx';
-import { DEFAULT_PLACA, lerFuros } from '../core/gabarito.js';
+import { lerFuros, testePosicaoPlaca } from '../core/gabarito.js';
 
 // Arquivos de teste saem SEMPRE "crus" (sem inversão nem correção), para medir a máquina como ela é.
 const baixarTeste = (t) => baixar(`${t.nome}.DST`, writeDST(t.cmds, { nome: t.nome, corte: t.corte }).bytes);
@@ -212,26 +212,66 @@ export default function Maquina({ maquina, setMaquina }) {
 }
 
 function PlacaGabarito({ m, set }) {
-  const pl = { ...DEFAULT_PLACA, largura: m.areaX + 40, altura: m.areaY + 40, ...(m.placa || {}) };
-  const setP = (ch) => set({ placa: { ...pl, ...ch } });
+  const pl = placaDaMaquina(m);
+  const { x0, y0, x1, y1, ...dados } = pl;
+  const setP = (ch) => set({ placa: { ...dados, ...ch } });
   const furos = lerFuros(pl.furos);
+  const baixarDxf = () => baixar('TPLACA.dxf', testePosicaoPlaca(m).dxf, 'application/dxf');
+  const baixarDst = () => {
+    const t = testePosicaoPlaca(m);
+    baixar('TPLACA.DST', writeDST(t.cmds, { nome: 'TPLACA', corte: m.corte, inverterX: m.inverterX, inverterY: m.inverterY, escalaX: m.escalaX, escalaY: m.escalaY }).bytes);
+  };
+  // desenho do que medir
+  const W = 200, H = 130, k = Math.min(150 / pl.largura, 90 / pl.altura), ox = (W - pl.largura * k) / 2, oy = 25;
+  const ax = ox + pl.agulhaX * k, ay = oy + (pl.altura - pl.agulhaY) * k;
   return (
     <div className="card space-y-3">
-      <div className="font-semibold">Placa do gabarito (copiada da placa padrão da máquina)</div>
+      <div className="font-semibold">Placa do gabarito (encaixe de acrílico no rebaixo da máquina)</div>
       <div className={`rounded-md p-2 text-sm ${pl.cadastrada ? 'bg-green-50 text-green-900' : 'bg-amber-100 text-amber-900'}`}>
-        {pl.cadastrada ? '✓ Medidas cadastradas: o gabarito sai pronto para cortar no material definitivo.' : '⚠ Ainda provisório. Tire a placa padrão de alumínio da máquina, meça e preencha abaixo. Até lá, corte só gabarito de prova (papelão ou MDF).'}
+        {pl.cadastrada ? '✓ Rebaixo cadastrado: a Mesa só aceita peças dentro da placa, e o gabarito sai pronto para cortar.' : '⚠ Ainda provisório. Meça o rebaixo do quadro da máquina e preencha abaixo. Até conferir com o teste de posição, corte só em papelão ou MDF.'}
+      </div>
+      {pl.cadastrada && (x0 < -0.5 || y0 < -0.5 || x1 > m.areaX + 0.5 || y1 > m.areaY + 0.5) && <div className="rounded-md bg-red-50 p-2 text-sm text-red-800">
+        ⚠ Com estas medidas a placa passa da área de costura da máquina ({m.areaX} × {m.areaY} mm). Confira as medidas A e B e a posição da origem (Ajustes avançados: "Origem: distância da esquerda / da frente"). As duas têm que descrever o mesmo ponto: onde a agulha fica com a máquina na origem.
+      </div>}
+      <div className="grid gap-3 md:grid-cols-2">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-md bg-slate-50">
+          <rect x={ox} y={oy} width={pl.largura * k} height={pl.altura * k} rx={pl.raioCanto * k} fill="#e0f2fe" stroke="#0369a1" strokeWidth={0.8} />
+          <line x1={ox} y1={ay} x2={ax} y2={ay} stroke="#dc2626" strokeWidth={0.6} strokeDasharray="2 1" />
+          <line x1={ax} y1={oy + pl.altura * k} x2={ax} y2={ay} stroke="#16a34a" strokeWidth={0.6} strokeDasharray="2 1" />
+          <circle cx={ax} cy={ay} r={2.2} fill="#111827" />
+          <text x={ax + 3} y={ay - 3} fontSize={5}>agulha (máquina na origem)</text>
+          <text x={ox + 2} y={ay - 2} fontSize={5} fill="#dc2626">A</text>
+          <text x={ax + 2} y={oy + pl.altura * k - 3} fontSize={5} fill="#16a34a">B</text>
+          <text x={ox + pl.largura * k / 2} y={oy - 4} fontSize={5} textAnchor="middle">largura do rebaixo</text>
+          <text x={W / 2} y={H - 3} fontSize={5} textAnchor="middle">FRENTE (operador)</text>
+        </svg>
+        <div className="text-sm text-slate-700 space-y-1">
+          <p><b>Como medir</b> (paquímetro, com a máquina ligada e <b>na origem</b>):</p>
+          <p>1. Largura e profundidade <b>por dentro</b> do rebaixo, e o raio dos cantos.</p>
+          <p>2. Profundidade do rebaixo = espessura da chapa de acrílico.</p>
+          <p>3. Desça a agulha devagar no volante até quase encostar e meça: <b className="text-red-700">A</b> = da borda esquerda do rebaixo até o centro da agulha; <b className="text-green-700">B</b> = da borda da frente até o centro da agulha.</p>
+          <p>4. Corte a placa de teste (botão abaixo) e confira antes de marcar como cadastrada.</p>
+        </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Num rotulo="Largura da placa" unid="mm" valor={pl.largura} onChange={(v) => setP({ largura: v })} step={0.5} desc="Da esquerda para a direita, olhando da posição do operador." />
-        <Num rotulo="Profundidade da placa" unid="mm" valor={pl.altura} onChange={(v) => setP({ altura: v })} step={0.5} desc="Da borda da frente até a borda do fundo." />
-        <Num rotulo="Raio dos cantos" unid="mm" valor={pl.raioCanto} onChange={(v) => setP({ raioCanto: v })} step={0.5} desc="Arredondamento dos 4 cantos da placa." />
-        <Num rotulo="Área de costura: distância da borda esquerda" unid="mm" valor={pl.areaX} onChange={(v) => setP({ areaX: v })} step={0.5} desc="Com a placa montada: da borda esquerda da placa até o limite esquerdo onde a agulha alcança." />
-        <Num rotulo="Área de costura: distância da borda da frente" unid="mm" valor={pl.areaY} onChange={(v) => setP({ areaY: v })} step={0.5} desc="Da borda da frente da placa até o limite da frente onde a agulha alcança." />
+        <Num rotulo="Largura do rebaixo" unid="mm" valor={pl.largura} onChange={(v) => setP({ largura: v })} step={0.1} desc="Por dentro, da esquerda para a direita, olhando da posição do operador." />
+        <Num rotulo="Profundidade do rebaixo" unid="mm" valor={pl.altura} onChange={(v) => setP({ altura: v })} step={0.1} desc="Por dentro, da borda da frente até a borda do fundo." />
+        <Num rotulo="Raio dos cantos" unid="mm" valor={pl.raioCanto} onChange={(v) => setP({ raioCanto: v })} step={0.5} desc="Arredondamento dos cantos do rebaixo. Na dúvida, use um pouco a mais: canto maior sempre entra." />
+        <Num rotulo="A: da borda esquerda até a agulha" unid="mm" valor={pl.agulhaX} onChange={(v) => setP({ agulhaX: v })} step={0.1} desc="Máquina na origem. Medido até o CENTRO da agulha." />
+        <Num rotulo="B: da borda da frente até a agulha" unid="mm" valor={pl.agulhaY} onChange={(v) => setP({ agulhaY: v })} step={0.1} desc="Máquina na origem. Medido até o CENTRO da agulha." />
+        <Num rotulo="Espessura da chapa (profundidade do rebaixo)" unid="mm" valor={pl.espessura} onChange={(v) => setP({ espessura: v })} step={0.5} desc="A placa fica no nível do quadro. O couro precisa ter a mesma espessura ou um pouco mais, para o calcador prender a peça." />
+        <Num rotulo="Folga do encaixe (por lado)" unid="mm" valor={pl.folga} onChange={(v) => setP({ folga: v })} step={0.05} min={0} desc="Quanto a placa sai menor que o rebaixo em cada lado. 0,1 mm = justa. Se não entrar, aumente; se ficar solta, diminua." />
+        <Num rotulo="Borda mínima de acrílico" unid="mm" valor={pl.bordaMin} onChange={(v) => setP({ bordaMin: v })} step={0.5} min={2} desc="Material entre a janela da peça e a borda da placa. Menos de 5 mm a placa trinca." />
       </div>
-      <label className="campo block text-sm"><span className="font-semibold">Furos de fixação (um por linha: X ; Y ; diâmetro, em mm)</span>
-        <textarea className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm" rows={4} value={pl.furos} placeholder={'15;225;6\n375;225;6'} onChange={(e) => setP({ furos: e.target.value })} />
-        <span className="text-xs text-slate-500">X e Y medidos do canto esquerdo da frente da placa até o centro do furo. Inclua pinos e furos de parafuso. {furos.length} furo(s) lido(s).</span></label>
-      <Check rotulo="Medidas conferidas com a placa real" valor={pl.cadastrada} onChange={(v) => setP({ cadastrada: v })} desc="Marque só depois de medir. Sem isso o software avisa que o gabarito é provisório." />
+      <label className="campo block text-sm"><span className="font-semibold">Pinos ou parafusos na placa (opcional, um por linha: X ; Y ; diâmetro)</span>
+        <textarea className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm" rows={2} value={pl.furos} placeholder={'10;10;4'} onChange={(e) => setP({ furos: e.target.value })} />
+        <span className="text-xs text-slate-500">Só se o rebaixo tiver pino ou parafuso. Medido do canto esquerdo da frente do rebaixo até o centro. {furos.length} lido(s).</span></label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn-p" onClick={baixarDxf}>Teste de posição: placa (TPLACA.dxf)</button>
+        <button className="btn-p" onClick={baixarDst}>Teste de posição: programa (TPLACA.DST)</button>
+        <span className="text-xs text-slate-500">Corte o TPLACA.dxf (pode ser em MDF), encaixe no rebaixo, cole um papel por cima e rode o TPLACA.DST. A agulha fura o papel 5 vezes: cada furo tem que cair no centro dos círculos gravados. Se cair deslocado, corrija A ou B pela diferença.</span>
+      </div>
+      <Check rotulo="Rebaixo medido e conferido com o teste de posição" valor={pl.cadastrada} onChange={(v) => setP({ cadastrada: v })} desc="Ao marcar, a Mesa passa a mostrar a placa e só aceita peças dentro dela." />
     </div>
   );
 }

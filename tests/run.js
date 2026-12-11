@@ -8,9 +8,10 @@ import { writeDXF } from '../src/core/dxfExport.js';
 import { parseDxf } from '../src/core/dxfImport.js';
 import { autoNest } from '../src/core/nest.js';
 import { seamStitches, pontosPerigosos, editarTrechos, remapearTrechos, anelCostura, pontoNoAnel, fracaoNoAnel, arcoCurto } from '../src/core/stitches.js';
-import { length, girarPts, anguloEndireitar } from '../src/core/geom.js';
+import { length, girarPts, anguloEndireitar, area, bbox } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
-import { gerarGabarito } from '../src/core/gabarito.js';
+import { gerarGabarito, testePosicaoPlaca } from '../src/core/gabarito.js';
+import { placaDaMaquina, areaUtil } from '../src/core/program.js';
 
 let falhas = 0;
 const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
@@ -129,6 +130,41 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   const r = retanguloExemplo(100, 40);
   const pr = buildProgram({ pieces: [{ ...r, seam: { ...r.seam, distBorda: 0.5 } }], layout: [{ id: 'i1', pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] });
   ok(Object.keys(pr.probs).length === 1 && pr.probs.i1.includes('folga mínima da agulha'), 'costura a 0,5 mm da borda bloqueia o DST: ' + (pr.probs.i1 || ''));
+}
+
+// ---- Placa do gabarito = encaixe no rebaixo da máquina ----
+{
+  const placa = { cadastrada: true, largura: 180, altura: 120, raioCanto: 8, espessura: 2, agulhaX: 90, agulhaY: 60, folga: 0.1, bordaMin: 6, furos: '' };
+  const M = { ...DEFAULT_MACHINE, origemX: 175, origemY: 100, placa };
+  const P = placaDaMaquina(M);
+  ok(P.x0 === 85 && P.y0 === 40 && P.x1 === 265 && P.y1 === 160, `placa na mesa: ${P.x0},${P.y0} a ${P.x1},${P.y1}`);
+  ok(placaDaMaquina({ ...M, placa: { largura: 390, altura: 240, areaX: 20, areaY: 20 } }).largura === 200, 'modelo antigo de placa é descartado');
+  const A = areaUtil(M);
+  ok(Math.abs(A.x0 - 91.1) < 1e-9 && Math.abs(A.y1 - 153.9) < 1e-9, 'área útil = placa menos borda mínima e folga');
+  const r = retanguloExemplo(100, 40);
+  const n = autoNest([{ piece: r, mirror: false, rotulo: 'A' }, { piece: r, mirror: true, rotulo: 'B' }], M);
+  const proj = { machine: M, nome: 'TESTE', numero: '105', pieces: [r], layout: n.posicoes.map((p, i) => ({ id: 'n' + i, ...p })) };
+  ok(n.posicoes.length === 2 && !Object.keys(checkLayout(proj)).length, `organizar coloca 2 retângulos 100x40 dentro da placa 180x120 (${n.posicoes.length})`);
+  const n4 = autoNest([1, 2, 3, 4].map((k) => ({ piece: r, mirror: false, rotulo: 'R' + k })), M);
+  const p4 = { ...proj, layout: n4.posicoes.map((p, i) => ({ id: 'q' + i, ...p })) };
+  ok(n4.posicoes.length === 3 && n4.sobra.length === 1 && !Object.keys(checkLayout(p4)).length, `4 retângulos: ${n4.posicoes.length} cabem (um de pé), 1 sobra, sem conflito`);
+  const g = gerarGabarito(proj, { camadas: 1 });
+  const lido = parseDxf(g.dxf);
+  const placaDxf = lido.contours.reduce((a, b) => (Math.abs(area(b)) > Math.abs(area(a)) ? b : a));
+  const bb = bbox([placaDxf]);
+  ok(Math.abs(bb.w - 179.8) < 0.01 && Math.abs(bb.h - 119.8) < 0.01, `contorno da placa = rebaixo - 2x folga: ${bb.w.toFixed(2)} x ${bb.h.toFixed(2)}`);
+  ok(!g.avisos.some((a) => a.includes('borda da placa')) && !g.avisos.some((a) => a.includes('provisório')), 'janelas dentro da placa, sem aviso de provisório');
+  // janela em relação à placa bate com a costura em relação à agulha
+  const jan = lido.contours.filter((c) => c !== placaDxf).map((c) => bbox([c]));
+  const inst = proj.layout[0], wx = inst.x - P.x0;
+  ok(jan.some((b) => Math.abs((b.x0 + b.x1) / 2 - wx) < 0.2), 'janela cai na posição certa da placa');
+  const fora = gerarGabarito({ ...proj, layout: [{ ...proj.layout[0], x: 60 }] }, { camadas: 1 });
+  ok(fora.avisos.some((a) => a.includes('borda da placa')), 'peça fora da placa: avisa');
+  const t = testePosicaoPlaca(M);
+  ok(t.alvos.length === 5 && t.cmds.filter((c) => c.t === 'stitch').length === 5, 'teste de posição: 5 alvos, 5 descidas da agulha');
+  const dst = writeDST(t.cmds, { nome: 'TPLACA', corte: 'tajima' });
+  fs.writeFileSync('/tmp/TPLACA.DST', Buffer.from(dst.bytes));
+  ok(parseDxf(t.dxf).contours.length >= 6, 'TPLACA.dxf: placa + 5 furos');
 }
 
 testarScanner(ok);
