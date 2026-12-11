@@ -1,6 +1,6 @@
 // Monta o programa de costura a partir da mesa (peças posicionadas) e confere tudo.
 import { bbox, dist, intersectionArea, offsetPolygon, transformPts } from './geom.js';
-import { seamStitches, DEFAULT_SEAM } from './stitches.js';
+import { seamStitches, DEFAULT_SEAM, pontosPerigosos } from './stitches.js';
 
 export const DEFAULT_MACHINE = {
   nome: 'Tecneo TC-3520',
@@ -21,6 +21,7 @@ export const DEFAULT_MACHINE = {
   inverterY: false,
   voltarOrigem: true,    // terminar voltando à origem
   ppm: 1500,             // velocidade média de costura para estimar tempo (pontos por minuto)
+  folgaAgulha: 0.8,      // distância mínima de qualquer ponto até a borda da janela (agulha não bate no gabarito), mm
   espacoJanelas: 6,      // distância mínima entre janelas do gabarito, mm
 };
 
@@ -123,6 +124,22 @@ export function buildProgram(project) {
   if (maiorPonto > m.passoMax) avisos.push(`Há pontos de ${maiorPonto.toFixed(1)} mm, acima do máximo de ${m.passoMax} mm. Diminua o comprimento do ponto.`);
   if (menorPonto < m.pontoMin && menorPonto !== Infinity) avisos.push(`Peça ${[...curtos].join(', ')}: há pontos de ${menorPonto.toFixed(2)} mm, abaixo do mínimo de ${m.pontoMin} mm (risco de picotar o couro). Eles aparecem em vermelho na aba Peças e costura. Causa comum: arremate com ponto curto ou detalhe muito pequeno no desenho.`);
   const probs = checkLayout(project);
+  // regra da agulha: ponto fora da peça ou colado na borda = agulha bate no gabarito (bloqueia o DST)
+  const folga = m.folgaAgulha ?? 0.8;
+  const perigo = {};
+  project.layout.forEach((inst) => {
+    const pc = byId[inst.pieceId];
+    if (!pc) return;
+    if (!(pc.id in perigo)) { try { perigo[pc.id] = pontosPerigosos(pc, folga); } catch { perigo[pc.id] = []; } }
+    const pp = perigo[pc.id];
+    if (pp.length) {
+      const pior = Math.min(...pp.map((q) => q.d));
+      const msg = pior < 0
+        ? `${pp.length} ponto(s) FORA da peça (até ${(-pior).toFixed(1)} mm para fora): a agulha bate no gabarito e quebra. Corrija em Peças e costura (pontos laranja)`
+        : `${pp.length} ponto(s) a ${pior.toFixed(1)} mm da borda, menos que a folga mínima da agulha de ${folga} mm: risco de bater no gabarito. Aumente a distância da borda ou diminua o arremate`;
+      probs[inst.id] = probs[inst.id] ? probs[inst.id] + '; ' + msg : msg;
+    }
+  });
   Object.entries(probs).forEach(([id, p]) => {
     const inst = project.layout.find((x) => x.id === id);
     avisos.push(`Peça ${inst?.rotulo || ''}: ${p}.`);

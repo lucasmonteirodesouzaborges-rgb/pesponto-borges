@@ -180,6 +180,7 @@ export default function Maquina({ maquina, setMaquina }) {
           <input value={m.nome} onChange={(e) => set({ nome: e.target.value })} /></label>
         <Num rotulo="Largura da área (X)" unid="mm" valor={m.areaX} onChange={(v) => set({ areaX: v })} step={1} desc="Curso da esquerda para a direita. Normalmente está no modelo: 3520 = 350 mm, 6040 = 600 mm." />
         <Num rotulo="Profundidade da área (Y)" unid="mm" valor={m.areaY} onChange={(v) => set({ areaY: v })} step={1} desc="Curso da frente para o fundo. 3520 = 200 mm, 6040 = 400 mm." />
+        <Num rotulo="Folga mínima da agulha" unid="mm" valor={m.folgaAgulha ?? 0.8} onChange={(v) => set({ folgaAgulha: v })} step={0.1} min={0.3} desc="Nenhum ponto (nem de arremate) pode ficar mais perto que isso da borda da janela do gabarito. Metade da grossura da agulha + segurança. Agulha 100–110: 0,8 mm. O programa não deixa gerar o DST se algum ponto passar disso." />
         <Num rotulo="Distância mínima entre janelas" unid="mm" valor={m.espacoJanelas} onChange={(v) => set({ espacoJanelas: v })} step={0.5} desc="Material entre uma janela e outra do gabarito. Menos que 5 mm deixa a placa fraca." />
         <Num rotulo="Faixa livre da barra de arraste" unid="mm" valor={m.faixaBarra} onChange={(v) => set({ faixaBarra: v })} step={1} desc="Parte do fundo da área onde a garra prende o gabarito; nada é costurado ali." />
         <Num rotulo="Velocidade média" unid="pontos/min" valor={m.ppm} onChange={(v) => set({ ppm: v })} step={50} desc="Só para estimar o tempo de cada ciclo." />

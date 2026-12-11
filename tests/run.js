@@ -7,7 +7,7 @@ import { writeDST } from '../src/core/dst.js';
 import { writeDXF } from '../src/core/dxfExport.js';
 import { parseDxf } from '../src/core/dxfImport.js';
 import { autoNest } from '../src/core/nest.js';
-import { seamStitches, editarTrechos, remapearTrechos, anelCostura, pontoNoAnel, fracaoNoAnel, arcoCurto } from '../src/core/stitches.js';
+import { seamStitches, pontosPerigosos, editarTrechos, remapearTrechos, anelCostura, pontoNoAnel, fracaoNoAnel, arcoCurto } from '../src/core/stitches.js';
 import { length, girarPts, anguloEndireitar } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
 import { gerarGabarito } from '../src/core/gabarito.js';
@@ -113,6 +113,22 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   const projSem = { pieces: [{ ...r, seam: { ...r.seam, trechos: [] } }], layout: [{ pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] };
   const prS = buildProgram(projSem, { ...DEFAULT_MACHINE });
   ok(prS.avisos.some((a) => a.includes('sem nenhum trecho')), 'aviso de peça sem costura');
+}
+
+// ---- Regra da agulha: arremate nunca sai da peça ----
+{
+  // peça em "T" com tira estreita (igual à gáspea do arquivo 102): costura fechada começando no topo da tira
+  const T = [[-40,0],[40,0],[40,10],[4,14],[4,50],[-4,50],[-4,14],[-40,10]];
+  for (const inicio of [0, 0.02, 0.3, 0.47, 0.5, 0.52, 0.75, 0.98]) for (const tipo of ['vaivem','condensado','sobreposicao']) {
+    const pc = { id: 'T', contour: T, seam: { distBorda: 1.5, ponto: 3, inicio, arremate: { tipo, pontos: 3, passo: 3 } } };
+    const pp = pontosPerigosos(pc, 0.8);
+    if (pp.length) ok(false, `T inicio ${inicio} ${tipo}: ${pp.length} ponto(s) perigoso(s), pior ${Math.min(...pp.map((q) => q.d)).toFixed(2)} mm`);
+  }
+  ok(true, 'tira estreita: nenhum ponto de arremate sai da peça (8 partidas x 3 tipos de arremate)');
+  ok(pontosPerigosos(traseiroExemplo(), 0.8).length === 0 && pontosPerigosos(retanguloExemplo(100, 40), 0.8).length === 0, 'exemplos sem pontos perigosos');
+  const r = retanguloExemplo(100, 40);
+  const pr = buildProgram({ pieces: [{ ...r, seam: { ...r.seam, distBorda: 0.5 } }], layout: [{ id: 'i1', pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] });
+  ok(Object.keys(pr.probs).length === 1 && pr.probs.i1.includes('folga mínima da agulha'), 'costura a 0,5 mm da borda bloqueia o DST: ' + (pr.probs.i1 || ''));
 }
 
 testarScanner(ok);

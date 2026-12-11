@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { parseDxf } from '../core/dxfImport.js';
 import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
-import { DEFAULT_SEAM, seamStitches, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos } from '../core/stitches.js';
+import { DEFAULT_SEAM, seamStitches, pontosPerigosos, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos } from '../core/stitches.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
 import Scanner from './Scanner.jsx';
 
 const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
 
-function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea' }) {
+function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea', perigo = [] }) {
   const s = { ...DEFAULT_SEAM, ...peca.seam };
   const costuras = useMemo(() => { try { return seamStitches(peca); } catch { return []; } }, [peca]);
   const anel = useMemo(() => { try { return s.modo === 'dxf' ? null : anelCostura(peca); } catch { return null; } }, [peca]);
@@ -34,6 +34,7 @@ function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea' }) {
             {c.stitches.at(-1) && <circle cx={c.stitches.at(-1)[0]} cy={c.stitches.at(-1)[1]} r={1.3} fill="#dc2626" />}
           </g>
         ))}
+        {perigo.map(({ p: [x, y] }, i) => <circle key={'x' + i} cx={x} cy={y} r={1.8} fill="none" stroke="#ea580c" strokeWidth={0.7} />)}
         {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={1.6} fill={corMarca} />)}
         {marcas.length === 2 && <line x1={marcas[0][0]} y1={marcas[0][1]} x2={marcas[1][0]} y2={marcas[1][1]} stroke={corMarca} strokeWidth={0.6} />}
       </g>
@@ -144,6 +145,8 @@ export default function Pecas({ proj, setProj, irPara }) {
     updSeam({ trechos: editarTrechos(ultOp.base, arco, ultOp.op) });
     setUltOp({ ...ultOp, arco });
   };
+  const folgaAg = proj.machine?.folgaAgulha ?? 0.8;
+  const perigo = useMemo(() => { try { return peca ? pontosPerigosos(peca, folgaAg) : []; } catch { return []; } }, [peca, folgaAg]);
   const podeDesfazer = (hist[selId] || []).length > 0;
   const podeInverter = ultOp && ultOp.pecaId === selId;
   const botoesCostura = (
@@ -200,7 +203,10 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
-              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar?.pts || []).map((m) => m.p)} corMarca={!alinhar && marcar?.op === 'apagar' ? '#dc2626' : '#9333ea'} />
+              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar?.pts || []).map((m) => m.p)} corMarca={!alinhar && marcar?.op === 'apagar' ? '#dc2626' : '#9333ea'} perigo={perigo} />
+              {perigo.length > 0 && <div className="mt-2 rounded border border-orange-300 bg-orange-50 p-2 text-sm text-orange-900">
+                <b>Agulha pode bater no gabarito:</b> {perigo.length} ponto(s) {Math.min(...perigo.map((q) => q.d)) < 0 ? 'FORA da peça' : `a menos de ${folgaAg} mm da borda`} (círculos laranja). O DST fica bloqueado até corrigir. Como resolver: aumente a "Distância da borda", diminua os pontos ou o comprimento do arremate, ou apague a costura nesse ponto.
+              </div>}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-semibold">Endireitar:</span>
                 <button className="btn" onClick={() => { const a = anguloEndireitar(peca.contour); girarPeca(a); setMsg({ ok: true, t: `Endireitada automaticamente: girada ${a.toFixed(2)}°.` }); }}>Automático</button>

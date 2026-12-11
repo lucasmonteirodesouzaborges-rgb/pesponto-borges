@@ -19,10 +19,11 @@ function pointsAt(path, dists) {
   const out = [];
   let i = 1, acc = 0;
   for (const d of dists) {
+    if (d < acc) { i = 1; acc = 0; } // distâncias voltando (arremate do fim): recomeça do início, nunca extrapola
     while (i < path.length && acc + dist(path[i - 1], path[i]) < d) { acc += dist(path[i - 1], path[i]); i++; }
     if (i >= path.length) { out.push(path[path.length - 1]); continue; }
     const a = path[i - 1], b = path[i], seg = dist(a, b) || 1;
-    const t = (d - acc) / seg;
+    const t = Math.max(0, Math.min(1, (d - acc) / seg));
     out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
   }
   return out;
@@ -216,4 +217,38 @@ export function remapearTrechos(pecaAntes, seamNovo) {
     const ate = fracaoNoAnel(rN, pontoNoAnel(rA, t.ate)).f;
     return inv ? { de: ate, ate: de } : { de, ate };
   });
+}
+
+// ---------- Regra de segurança da agulha ----------
+// Nenhum ponto (costura ou arremate) pode ficar fora da peça nem a menos de `folga` mm da borda da janela do gabarito.
+function dentro(poly, [x, y]) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function distBorda(poly, p) {
+  let m = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L2));
+    m = Math.min(m, Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy));
+  }
+  return m;
+}
+// devolve [{p, d}] dos pontos perigosos (d negativo = fora da peça)
+export function pontosPerigosos(piece, folga = 0.8) {
+  const s = { ...DEFAULT_SEAM, ...piece.seam };
+  const jans = offsetPolygon(piece.contour, Math.min(0, s.folgaJanela || 0)); // borda que vale: a menor entre peça e janela
+  const jan = jans.length ? jans.reduce((m, q) => (Math.abs(area(q)) > Math.abs(area(m)) ? q : m)) : piece.contour;
+  const furos = piece.furos || [];
+  const out = [];
+  for (const c of seamStitches(piece)) for (const p of c.stitches) {
+    let d = dentro(jan, p) ? distBorda(jan, p) : -distBorda(jan, p);
+    for (const f of furos) { const df = dentro(f, p) ? -distBorda(f, p) : distBorda(f, p); d = Math.min(d, df); }
+    if (d < folga - 1e-6) out.push({ p, d });
+  }
+  return out;
 }
