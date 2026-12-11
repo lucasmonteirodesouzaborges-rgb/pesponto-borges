@@ -1,0 +1,163 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { parseDxf } from '../core/dxfImport.js';
+import { area, bbox, offsetPolygon } from '../core/geom.js';
+import { DEFAULT_SEAM, seamStitches } from '../core/stitches.js';
+import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
+import { Num, Sel } from './Campo.jsx';
+
+const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
+
+function Preview({ peca }) {
+  const s = { ...DEFAULT_SEAM, ...peca.seam };
+  const costuras = useMemo(() => { try { return seamStitches(peca); } catch { return []; } }, [peca]);
+  const jan = useMemo(() => offsetPolygon(peca.contour, s.folgaJanela || 0), [peca]);
+  const b = bbox([peca.contour]);
+  const pad = 8;
+  return (
+    <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}`} className="h-64 w-full rounded-md bg-slate-50">
+      <g transform="scale(1,-1)">
+        {jan.map((j, i) => <path key={i} d={dPath(j, true)} fill="none" stroke="#b45309" strokeWidth={0.3} strokeDasharray="1 1" />)}
+        <path d={dPath(peca.contour, true)} fill="#fef3c7" stroke="#92400e" strokeWidth={0.5} />
+        {(peca.furos || []).map((f, i) => <path key={i} d={dPath(f, true)} fill="#fff" stroke="#92400e" strokeWidth={0.4} />)}
+        {costuras.map((c, i) => (
+          <g key={i}>
+            <path d={dPath(c.stitches, false)} fill="none" stroke="#1d4ed8" strokeWidth={0.35} />
+            {c.stitches.map(([x, y], k) => <circle key={k} cx={x} cy={y} r={0.35} fill="#1d4ed8" />)}
+            {c.stitches[0] && <circle cx={c.stitches[0][0]} cy={c.stitches[0][1]} r={1.3} fill="#16a34a" />}
+            {c.stitches.at(-1) && <circle cx={c.stitches.at(-1)[0]} cy={c.stitches.at(-1)[1]} r={1.3} fill="#dc2626" />}
+          </g>
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+export default function Pecas({ proj, setProj, irPara }) {
+  const [selId, setSelId] = useState(proj.pieces[0]?.id || null);
+  const [msg, setMsg] = useState(null);
+  const fileRef = useRef(null);
+  const peca = proj.pieces.find((p) => p.id === selId);
+
+  const addPeca = (p) => { setProj({ ...proj, pieces: [...proj.pieces, p] }); setSelId(p.id); };
+  const updSeam = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id === selId ? { ...p, seam: { ...DEFAULT_SEAM, ...p.seam, ...ch } } : p)) });
+  const updPeca = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id === selId ? { ...p, ...ch } : p)) });
+  const s = peca ? { ...DEFAULT_SEAM, ...peca.seam } : DEFAULT_SEAM;
+
+  const abrirDxf = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const r = parseDxf(await f.text());
+      if (!r.contours.length) throw new Error('Não achei nenhum contorno fechado no desenho. A peça precisa ser uma linha fechada (polilinha fechada, círculo ou linhas que se encontram).');
+      const ordem = r.contours.slice().sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
+      const c = centerPiece(ordem[0], [...ordem.slice(1).map((p) => ({ pts: p, closed: true })), ...r.seams]);
+      const furos = c.extra.slice(0, ordem.length - 1).map((q) => q.pts);
+      const dxfSeams = c.extra.slice(ordem.length - 1);
+      const b = bbox([c.contour]);
+      addPeca({ id: uid('p'), nome: f.name.replace(/\.dxf$/i, ''), contour: c.contour, furos, dxfSeams, seam: { modo: dxfSeams.length ? 'dxf' : 'auto' } });
+      setMsg({ ok: true, t: `Peça importada: ${b.w.toFixed(1)} × ${b.h.toFixed(1)} mm. Unidade do desenho: ${r.units === 'não informado' ? 'não informada (considerei mm)' : r.units}. Confira a medida com a peça real.` + (dxfSeams.length ? ` Achei ${dxfSeams.length} linha(s) de costura na camada COSTURA.` : '') + (r.warn.length ? ' Avisos: ' + r.warn.join('; ') : '') });
+    } catch (err) { setMsg({ ok: false, t: 'Não consegui ler o DXF: ' + err.message }); }
+  };
+
+  const remover = () => {
+    if (!confirm(`Remover a peça "${peca.nome}"? Ela também sai da mesa.`)) return;
+    setProj({ ...proj, pieces: proj.pieces.filter((p) => p.id !== selId), layout: proj.layout.filter((l) => l.pieceId !== selId) });
+    setSelId(null);
+  };
+
+  const trechos = s.trechos || [{ de: 0, ate: 1 }];
+  const setTrecho = (i, ch) => updSeam({ trechos: trechos.map((t, k) => (k === i ? { ...t, ...ch } : t)) });
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-[260px_1fr]">
+      <aside className="space-y-2">
+        <div className="card space-y-2">
+          <div className="font-semibold">Peças do projeto</div>
+          {proj.pieces.map((p) => (
+            <button key={p.id} onClick={() => setSelId(p.id)} className={`block w-full rounded-md border px-3 py-2 text-left text-sm ${p.id === selId ? 'border-blue-700 bg-blue-50' : 'border-slate-200'}`}>{p.nome}</button>
+          ))}
+          {!proj.pieces.length && <div className="text-sm text-slate-500">Nenhuma peça ainda.</div>}
+        </div>
+        <div className="card space-y-2">
+          <div className="font-semibold">Adicionar peça</div>
+          <button className="btn-p w-full" onClick={() => fileRef.current.click()}>Abrir desenho DXF</button>
+          <input ref={fileRef} type="file" accept=".dxf" className="hidden" onChange={abrirDxf} />
+          <p className="text-xs text-slate-500">Do AutoCAD ou CorelDRAW, em mm. O contorno da peça precisa ser fechado. Linhas na camada "COSTURA" viram costura do jeito que foram desenhadas.</p>
+          <button className="btn w-full" onClick={() => addPeca(traseiroExemplo())}>Exemplo: traseiro de sandália</button>
+          <button className="btn w-full" onClick={() => addPeca(retanguloExemplo(100, 40))}>Exemplo: retângulo 100 × 40 (teste de medida)</button>
+          <div className="rounded-md bg-slate-100 p-2 text-xs text-slate-600">Escanear peça ou molde: próxima fase. Por enquanto, use DXF.</div>
+        </div>
+      </aside>
+
+      <section className="space-y-3">
+        {msg && <div className={`rounded-md p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-900' : 'bg-red-50 text-red-800'}`}>{msg.t}</div>}
+        {!peca ? <div className="card text-slate-600">Escolha ou adicione uma peça.</div> : (
+          <>
+            <div className="card">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <input className="flex-1 rounded-md border border-slate-300 px-2 py-1.5 font-semibold" value={peca.nome} onChange={(e) => updPeca({ nome: e.target.value })} />
+                <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
+                <button className="btn text-red-700" onClick={remover}>Remover</button>
+              </div>
+              <Preview peca={peca} />
+              <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho = fim</div>
+            </div>
+            <div className="card grid gap-3 sm:grid-cols-2">
+              {peca.dxfSeams?.length > 0 && (
+                <Sel rotulo="De onde vem a costura" valor={s.modo} onChange={(v) => updSeam({ modo: v })}
+                  opcoes={[['dxf', 'Linhas desenhadas no DXF (camada COSTURA)'], ['auto', 'Automática, paralela à borda']]}
+                  desc="Use as linhas do desenho quando a costura não acompanha a borda." />
+              )}
+              <Num rotulo="Comprimento do ponto" unid="mm" valor={s.ponto} onChange={(v) => updSeam({ ponto: v })} step={0.1} min={0.5} max={12}
+                desc="Distância entre dois furos da agulha. Calçado: normalmente 2,5 a 4 mm." />
+              {s.modo !== 'dxf' && <>
+                <Num rotulo="Distância da borda" unid="mm" valor={s.distBorda} onChange={(v) => updSeam({ distBorda: v })} step={0.1} min={0.5}
+                  desc="Da borda da peça até a linha de costura. Seu padrão: 1,5 mm." />
+                <Num rotulo="Linhas paralelas" valor={s.linhas} onChange={(v) => updSeam({ linhas: Math.max(1, Math.round(v || 1)) })} step={1} min={1} max={5}
+                  desc="Quantas costuras lado a lado (1 = só uma)." />
+                {s.linhas > 1 && <Num rotulo="Espaço entre as linhas" unid="mm" valor={s.espacamento} onChange={(v) => updSeam({ espacamento: v })} step={0.1}
+                  desc="Distância de uma linha paralela para a outra." />}
+                <Sel rotulo="Sentido da costura" valor={s.sentido} onChange={(v) => updSeam({ sentido: v })}
+                  opcoes={[['horario', 'Horário'], ['antihorario', 'Anti-horário']]} desc="Para que lado a agulha anda ao redor da peça." />
+                <label className="campo block text-sm"><span className="font-semibold">Ponto de partida na volta: {Math.round((s.inicio || 0) * 100)}%</span>
+                  <input type="range" min={0} max={1} step={0.005} value={s.inicio || 0} onChange={(e) => updSeam({ inicio: +e.target.value })} className="w-full" />
+                  <span className="text-xs text-slate-500">Move o ponto verde (início) ao redor da peça. Os trechos abaixo contam a partir dele.</span></label>
+              </>}
+              <Sel rotulo="Arremate" valor={s.arremate?.tipo} onChange={(v) => updSeam({ arremate: { ...s.arremate, tipo: v } })}
+                opcoes={[['vaivem', 'Vai-e-volta (reforço comum)'], ['condensado', 'Pontos curtos (mais discreto)'], ['sobreposicao', 'Sobreposição (só costura fechada, o mais limpo)'], ['nenhum', 'Sem arremate']]}
+                desc="Como a costura é travada no começo e no fim para não desfiar." />
+              {s.arremate?.tipo !== 'nenhum' && <>
+                <Num rotulo="Pontos de arremate" valor={s.arremate?.pontos} onChange={(v) => updSeam({ arremate: { ...s.arremate, pontos: Math.max(1, Math.round(v || 1)) } })} step={1} min={1} max={8}
+                  desc="Quantos pontos de reforço no começo e no fim." />
+                {s.arremate?.tipo !== 'sobreposicao' && <Num rotulo="Comprimento do ponto de arremate" unid="mm" valor={s.arremate?.passo} onChange={(v) => updSeam({ arremate: { ...s.arremate, passo: v } })} step={0.1} min={0.5}
+                  desc="Tamanho de cada ponto do reforço. Muito curto (abaixo de 1 mm) pode picotar o couro." />}
+              </>}
+              <Num rotulo="Folga da janela do gabarito" unid="mm" valor={s.folgaJanela} onChange={(v) => updSeam({ folgaJanela: v })} step={0.05} min={0}
+                desc="Quanto a janela do gabarito fica maior que a peça. Encaixe justo: comece com 0,2 mm e confirme num corte de prova." />
+            </div>
+            {s.modo !== 'dxf' && (
+              <div className="card space-y-2">
+                <div className="font-semibold">Trechos com costura</div>
+                <p className="text-xs text-slate-500">0% a 100% = a volta inteira. Para costurar só as bordas compridas (ex.: traseiro), crie dois trechos e deixe as pontas de fora.</p>
+                {trechos.map((t, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="w-16 font-semibold">Trecho {i + 1}</span>
+                    de <input type="number" className="w-20 rounded border border-slate-300 px-1 py-1" value={Math.round(t.de * 1000) / 10} onChange={(e) => setTrecho(i, { de: Math.min(1, Math.max(0, +e.target.value / 100)) })} />%
+                    até <input type="number" className="w-20 rounded border border-slate-300 px-1 py-1" value={Math.round(t.ate * 1000) / 10} onChange={(e) => setTrecho(i, { ate: Math.min(1, Math.max(0, +e.target.value / 100)) })} />%
+                    {trechos.length > 1 && <button className="btn" onClick={() => updSeam({ trechos: trechos.filter((_, k) => k !== i) })}>remover</button>}
+                  </div>
+                ))}
+                <div className="flex gap-2">
+                  <button className="btn" onClick={() => updSeam({ trechos: [...trechos, { de: 0.5, ate: 0.9 }] })}>+ trecho</button>
+                  <button className="btn" onClick={() => updSeam({ trechos: [{ de: 0, ate: 1 }] })}>Volta inteira</button>
+                </div>
+              </div>
+            )}
+            <button className="btn-p w-full" onClick={() => irPara('mesa')}>Próximo: posicionar na mesa →</button>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

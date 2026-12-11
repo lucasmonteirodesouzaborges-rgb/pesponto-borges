@@ -1,0 +1,61 @@
+// Testes automáticos do núcleo. Rode: npm test
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { traseiroExemplo, retanguloExemplo, testPrograms } from '../src/core/samples.js';
+import { buildProgram, DEFAULT_MACHINE, checkLayout } from '../src/core/program.js';
+import { writeDST } from '../src/core/dst.js';
+import { writeDXF } from '../src/core/dxfExport.js';
+import { parseDxf } from '../src/core/dxfImport.js';
+import { autoNest } from '../src/core/nest.js';
+import { seamStitches } from '../src/core/stitches.js';
+import { length } from '../src/core/geom.js';
+
+let falhas = 0;
+const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
+fs.mkdirSync('tests/out', { recursive: true });
+
+// 1. Retângulo 100x40: costura a 1,5 mm da borda => perímetro 2*(97+37)=268 mm
+const ret = retanguloExemplo(100, 40);
+ret.seam = { arremate: { tipo: 'nenhum' } };
+const s1 = seamStitches(ret)[0];
+const per = length(s1.pts, true);
+ok(Math.abs(per - 268) < 0.5, `perímetro da costura do retângulo = ${per.toFixed(2)} mm (esperado 268)`);
+const maxp = Math.max(...s1.stitches.slice(1).map((p, i) => Math.hypot(p[0] - s1.stitches[i][0], p[1] - s1.stitches[i][1])));
+ok(maxp <= 3.05, `maior ponto do retângulo = ${maxp.toFixed(2)} mm (pedido 3,0)`);
+ok(s1.stitches.some(([x, y]) => Math.abs(x - 48.5) < 0.01 && Math.abs(y - 18.5) < 0.01), 'tem ponto exatamente no canto (48,5 ; 18,5)');
+
+// 2. Encaixe automático: 2 pares de traseiro na 350x200
+const tr = traseiroExemplo();
+const items = [1, 2].flatMap((n) => [{ piece: tr, mirror: false, rotulo: `${n}E` }, { piece: tr, mirror: true, rotulo: `${n}D` }]);
+const t0 = Date.now();
+const nest = autoNest(items, DEFAULT_MACHINE);
+ok(nest.sobra.length === 0, `encaixe: ${nest.posicoes.length} peças posicionadas em ${Date.now() - t0} ms, sobraram ${nest.sobra.length}`);
+const project = { machine: DEFAULT_MACHINE, pieces: [tr], layout: nest.posicoes.map((p, i) => ({ id: 'i' + i, ...p })) };
+const probs = checkLayout(project);
+ok(Object.keys(probs).length === 0, 'encaixe sem peças fora da área ou encostadas ' + JSON.stringify(probs));
+
+// 3. Programa + DST
+const prog = buildProgram(project);
+ok(prog.stats.costuras === 8, `costuras no programa = ${prog.stats.costuras} (4 peças x 2 trechos)`);
+ok(prog.avisos.length === 0, 'sem avisos: ' + prog.avisos.join(' | '));
+const dst = writeDST(prog.cmds, { nome: 'TESTE' });
+fs.writeFileSync('tests/out/programa.dst', dst.bytes);
+const expected = prog.cmds.filter((c) => c.t === 'stitch').map((c) => [Math.round(c.x * 10), Math.round(c.y * 10)]);
+fs.writeFileSync('tests/out/esperado.json', JSON.stringify(expected));
+for (const t of testPrograms()) fs.writeFileSync(`tests/out/${t.nome}.DST`, writeDST(t.cmds, { nome: t.nome, corte: t.corte }).bytes);
+
+// confere com o pyembroidery (leitor independente)
+try {
+  const r = execFileSync('python3', ['-I', 'tests/check_dst.py', 'tests/out/programa.dst', 'tests/out/esperado.json']).toString().trim();
+  ok(r.startsWith('IGUAL'), 'DST relido pelo pyembroidery: ' + r);
+  const r2 = execFileSync('python3', ['-I', 'tests/check_tests.py', 'tests/out']).toString().trim();
+  ok(!r2.includes('ERRO'), 'arquivos de teste da máquina:\n' + r2);
+} catch (e) { ok(false, 'verificação python: ' + e.message); }
+
+// 4. DXF: exporta e relê
+const dxf = writeDXF({ linhas: { JANELA: [{ pts: ret.contour, closed: true }], COSTURA: [{ pts: s1.pts, closed: true }] } });
+const back = parseDxf(dxf);
+ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.contours.length} contorno, ${back.seams.length} costura`);
+
+console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
+process.exit(falhas ? 1 : 0);

@@ -1,0 +1,127 @@
+// Monta o programa de costura a partir da mesa (peças posicionadas) e confere tudo.
+import { bbox, dist, intersectionArea, offsetPolygon, transformPts } from './geom.js';
+import { seamStitches, DEFAULT_SEAM } from './stitches.js';
+
+export const DEFAULT_MACHINE = {
+  nome: 'Tecneo TC-3520',
+  areaX: 350,            // largura da área de costura, mm
+  areaY: 200,            // profundidade da área de costura, mm
+  origemX: 175,          // posição da origem dentro da área, mm a partir do canto esquerdo
+  origemY: 0,            // mm a partir da borda da frente (perto do operador)
+  margem: 3,             // folga do calcador até o limite da área, mm
+  faixaBarra: 0,         // faixa livre junto à barra de arraste (fundo da área), mm
+  passoMax: 12.1,        // maior ponto/salto aceito pelo DST, mm
+  pontoMin: 1.0,         // menor ponto aceito antes de avisar, mm
+  corte: 'tajima',       // como gravar o corte de linha no DST
+  inverterX: false,
+  inverterY: false,
+  voltarOrigem: true,    // terminar voltando à origem
+  ppm: 1500,             // velocidade média de costura para estimar tempo (pontos por minuto)
+  espacoJanelas: 6,      // distância mínima entre janelas do gabarito, mm
+};
+
+// Polígonos da peça já posicionada na mesa
+export function placedContour(piece, inst) {
+  return transformPts(piece.contour, inst);
+}
+
+export function placedWindow(piece, inst) {
+  const s = { ...DEFAULT_SEAM, ...piece.seam };
+  const w = offsetPolygon(piece.contour, s.folgaJanela || 0);
+  return (w.length ? w : [piece.contour]).map((p) => transformPts(p, inst));
+}
+
+// Confere posições: dentro da área e sem encostar em outra peça
+export function checkLayout(project) {
+  const m = { ...DEFAULT_MACHINE, ...project.machine };
+  const byId = Object.fromEntries(project.pieces.map((p) => [p.id, p]));
+  const probs = {};
+  const polys = project.layout.map((inst) => {
+    const pc = byId[inst.pieceId];
+    return pc ? placedWindow(pc, inst) : [];
+  });
+  project.layout.forEach((inst, i) => {
+    if (!polys[i].length) return;
+    const b = bbox(polys[i]);
+    const lim = { x0: m.margem, y0: m.margem, x1: m.areaX - m.margem, y1: m.areaY - m.margem - (m.faixaBarra || 0) };
+    const tol = 0.15;
+    if (b.x0 < lim.x0 - tol || b.y0 < lim.y0 - tol || b.x1 > lim.x1 + tol || b.y1 > lim.y1 + tol) probs[inst.id] = 'fora da área';
+    for (let j = 0; j < i; j++) {
+      if (!polys[j].length) continue;
+      const a = offsetPolygon(polys[i][0], m.espacoJanelas / 2, false);
+      const c = offsetPolygon(polys[j][0], m.espacoJanelas / 2, false);
+      if (intersectionArea(a, c) > 0.05) {
+        probs[inst.id] = probs[inst.id] || 'perto demais de outra peça';
+        probs[project.layout[j].id] = probs[project.layout[j].id] || 'perto demais de outra peça';
+      }
+    }
+  });
+  return probs;
+}
+
+// Gera os comandos. Coordenadas finais em mm relativas à origem, Y para cima (Y = afastando do operador).
+export function buildProgram(project) {
+  const m = { ...DEFAULT_MACHINE, ...project.machine };
+  const byId = Object.fromEntries(project.pieces.map((p) => [p.id, p]));
+  const avisos = [];
+  // costuras por peça posicionada
+  const groups = project.layout.map((inst) => {
+    const pc = byId[inst.pieceId];
+    if (!pc) return null;
+    const seams = seamStitches(pc).filter((q) => q.stitches.length > 1)
+      .map((q) => ({ ...q, stitches: transformPts(q.stitches, inst), inst }));
+    return { inst, seams };
+  }).filter((g) => g && g.seams.length);
+
+  // ordem: vizinho mais próximo a partir da origem (por peça, depois por costura)
+  const origin = [m.origemX, m.origemY];
+  let cur = origin;
+  const order = [];
+  const pend = groups.slice();
+  while (pend.length) {
+    let bi = 0, bd = Infinity;
+    pend.forEach((g, i) => g.seams.forEach((q) => { const d = dist(cur, q.stitches[0]); if (d < bd) { bd = d; bi = i; } }));
+    const g = pend.splice(bi, 1)[0];
+    const ss = g.seams.slice();
+    while (ss.length) {
+      let si = 0, sd = Infinity;
+      ss.forEach((q, i) => { const d = dist(cur, q.stitches[0]); if (d < sd) { sd = d; si = i; } });
+      const q = ss.splice(si, 1)[0];
+      order.push(q);
+      cur = q.stitches[q.stitches.length - 1];
+    }
+  }
+
+  const cmds = [];
+  const rel = ([x, y]) => ({ x: x - m.origemX, y: y - m.origemY });
+  let nPts = 0, nCortes = 0, saltoMm = 0, maiorPonto = 0, menorPonto = Infinity;
+  let pos = origin;
+  order.forEach((q, k) => {
+    saltoMm += dist(pos, q.stitches[0]);
+    cmds.push({ t: 'jump', ...rel(q.stitches[0]), seam: k });
+    for (let i = 1; i < q.stitches.length; i++) {
+      const d = dist(q.stitches[i - 1], q.stitches[i]);
+      if (d > 0.05) { maiorPonto = Math.max(maiorPonto, d); menorPonto = Math.min(menorPonto, d); }
+      cmds.push({ t: 'stitch', ...rel(q.stitches[i]), seam: k });
+      nPts++;
+    }
+    cmds.push({ t: 'trim', seam: k });
+    nCortes++;
+    pos = q.stitches[q.stitches.length - 1];
+  });
+  if (m.voltarOrigem && order.length) { saltoMm += dist(pos, origin); cmds.push({ t: 'jump', x: 0, y: 0 }); }
+  cmds.push({ t: 'end' });
+
+  if (maiorPonto > m.passoMax) avisos.push(`Há pontos de ${maiorPonto.toFixed(1)} mm, acima do máximo de ${m.passoMax} mm. Diminua o comprimento do ponto.`);
+  if (menorPonto < m.pontoMin && menorPonto !== Infinity) avisos.push(`Há pontos de ${menorPonto.toFixed(2)} mm, abaixo do mínimo de ${m.pontoMin} mm (risco de picotar o couro). Confira arremate e cantos.`);
+  const probs = checkLayout(project);
+  Object.entries(probs).forEach(([id, p]) => {
+    const inst = project.layout.find((x) => x.id === id);
+    avisos.push(`Peça ${inst?.rotulo || ''}: ${p}.`);
+  });
+  const minutos = nPts / m.ppm + saltoMm / 1000 / 0.3 / 60 + nCortes * 1.2 / 60;
+  return {
+    cmds, order, avisos, probs,
+    stats: { pontos: nPts, costuras: order.length, cortes: nCortes, pecas: groups.length, saltoMm, maiorPonto, menorPonto: menorPonto === Infinity ? 0 : menorPonto, segundos: minutos * 60 },
+  };
+}

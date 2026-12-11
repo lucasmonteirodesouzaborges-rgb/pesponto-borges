@@ -1,0 +1,42 @@
+PESPONTO BORGES - COMO PUBLICAR NA HOSTINGER
+=============================================
+
+O sistema é um site comum (só arquivos). NÃO precisa de Node.js nem de banco de dados.
+Os dados de cada usuário ficam no navegador do próprio computador.
+
+OPÇÃO A - PUBLICAÇÃO AUTOMÁTICA PELO GITHUB (recomendada, faz uma vez só)
+------------------------------------------------------------------------
+1. No hPanel da Hostinger, crie um subdomínio, por exemplo: pesponto.SEUDOMINIO.com.br
+   (Domínios > Subdomínios > Criar). Anote a pasta que ele cria (ex.: public_html/pesponto).
+2. Abra o site/subdomínio no hPanel > Avançado > GIT.
+3. Em "Repositório", cole:  git@github.com:lucasmonteirodesouzaborges-rgb/pesponto-borges.git
+   Em "Branch", escreva:     publicado
+   Em "Diretório":           deixe vazio (ou a pasta do subdomínio, se pedir).
+4. Como o repositório é privado, a Hostinger mostra uma "chave SSH". Copie essa chave.
+   No GitHub: repositório pesponto-borges > Settings > Deploy keys > Add deploy key >
+   cole a chave, dê o nome "Hostinger" e salve (não marque "Allow write access").
+5. Volte na Hostinger e clique em CRIAR. Depois clique em "Implantar" (Deploy).
+6. Para ficar automático: na mesma tela, ative "Implantação automática" e copie a URL do Webhook.
+   No GitHub: Settings > Webhooks > Add webhook > cole a URL em "Payload URL" > Add webhook.
+7. Pronto: cada atualização que eu enviar para a branch "publicado" vai para o ar sozinha.
+
+OPÇÃO B - ENVIO MANUAL (ZIP)
+----------------------------
+1. Gerenciador de Arquivos da Hostinger > pasta do subdomínio (ex.: public_html/pesponto).
+2. Envie o arquivo pesponto-borges-site.zip e use "Extrair". Os arquivos index.html,
+   sw.js, manifest.webmanifest, icone.svg e a pasta assets precisam ficar DIRETO na pasta
+   do subdomínio (não dentro de outra pasta).
+
+COMO CONFERIR QUE DEU CERTO
+---------------------------
+1. Abra https://pesponto.SEUDOMINIO.com.br no Chrome do computador da fábrica.
+2. Deve aparecer "Pesponto Borges" com as abas Mesa, Peças e costura, Exportar...
+3. Para instalar como programa: no Chrome, ícone de instalar na barra de endereço
+   (ou menu ⋮ > "Instalar Pesponto Borges"). Depois disso abre mesmo sem internet.
+4. O site precisa estar com HTTPS (cadeado). A Hostinger ativa o SSL grátis no subdomínio.
+
+PRIMEIRO USO
+------------
+1. Aba "Máquina": baixe os arquivos de teste T1 a T4 e rode na máquina, sem linha.
+2. Ajuste "Como gravar o corte de linha", origem e eixos conforme o resultado.
+3. Faça backup em "Projetos e backup" de vez em quando e guarde no Drive.
