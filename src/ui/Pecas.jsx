@@ -4,6 +4,7 @@ import { area, bbox, offsetPolygon } from '../core/geom.js';
 import { DEFAULT_SEAM, seamStitches } from '../core/stitches.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
+import Scanner from './Scanner.jsx';
 
 const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
 
@@ -38,6 +39,7 @@ function Preview({ peca }) {
 export default function Pecas({ proj, setProj, irPara }) {
   const [selId, setSelId] = useState(proj.pieces[0]?.id || null);
   const [msg, setMsg] = useState(null);
+  const [scan, setScan] = useState(false);
   const fileRef = useRef(null);
   const peca = proj.pieces.find((p) => p.id === selId);
 
@@ -89,11 +91,12 @@ export default function Pecas({ proj, setProj, irPara }) {
           <p className="text-xs text-slate-500">Do AutoCAD ou CorelDRAW, em mm. O contorno da peça precisa ser fechado. Linhas na camada "COSTURA" viram costura do jeito que foram desenhadas.</p>
           <button className="btn w-full" onClick={() => addPeca(traseiroExemplo())}>Exemplo: traseiro de sandália</button>
           <button className="btn w-full" onClick={() => addPeca(retanguloExemplo(100, 40))}>Exemplo: retângulo 100 × 40 (teste de medida)</button>
-          <div className="rounded-md bg-slate-100 p-2 text-xs text-slate-600">Escanear peça ou molde: próxima fase. Por enquanto, use DXF.</div>
+          <button className="btn-p w-full" onClick={() => setScan(true)}>Escanear peça ou molde (imagem)</button>
         </div>
       </aside>
 
       <section className="space-y-3">
+        {scan && <Scanner onFechar={() => setScan(false)} onUsar={(p) => { addPeca(p); setScan(false); setMsg({ ok: true, t: `Peça "${p.nome}" lida do scanner. Confira a medida mostrada com a peça real antes de cortar o gabarito.` }); }} />}
         {msg && <div className={`rounded-md p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-900' : 'bg-red-50 text-red-800'}`}>{msg.t}</div>}
         {!peca ? <div className="card text-slate-600">Escolha ou adicione uma peça.</div> : (
           <>

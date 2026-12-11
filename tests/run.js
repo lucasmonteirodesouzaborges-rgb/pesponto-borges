@@ -9,6 +9,7 @@ import { parseDxf } from '../src/core/dxfImport.js';
 import { autoNest } from '../src/core/nest.js';
 import { seamStitches } from '../src/core/stitches.js';
 import { length } from '../src/core/geom.js';
+import { testarScanner } from './scan_test.js';
 
 let falhas = 0;
 const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
@@ -72,6 +73,8 @@ try {
 const dxf = writeDXF({ linhas: { JANELA: [{ pts: ret.contour, closed: true }], COSTURA: [{ pts: s1.pts, closed: true }] } });
 const back = parseDxf(dxf);
 ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.contours.length} contorno, ${back.seams.length} costura`);
+
+testarScanner(ok);
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
 process.exit(falhas ? 1 : 0);
