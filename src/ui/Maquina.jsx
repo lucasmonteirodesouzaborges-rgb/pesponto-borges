@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { DEFAULT_MACHINE, nomesLimites } from '../core/program.js';
+import { DEFAULT_MACHINE } from '../core/program.js';
 import { testPrograms } from '../core/samples.js';
 import { writeDST } from '../core/dst.js';
 import { baixar, listarMaquinas, ativarMaquina, removerMaquina } from '../store.js';
@@ -184,19 +184,6 @@ export default function Maquina({ maquina, setMaquina }) {
         <Num rotulo="Distância mínima entre janelas" unid="mm" valor={m.espacoJanelas} onChange={(v) => set({ espacoJanelas: v })} step={0.5} desc="Material entre uma janela e outra do gabarito. Menos que 5 mm deixa a placa fraca." />
         <Num rotulo="Faixa livre da barra de arraste" unid="mm" valor={m.faixaBarra} onChange={(v) => set({ faixaBarra: v })} step={1} desc="Parte do fundo da área onde a garra prende o gabarito; nada é costurado ali." />
         <Num rotulo="Velocidade média" unid="pontos/min" valor={m.ppm} onChange={(v) => set({ ppm: v })} step={50} desc="Só para estimar o tempo de cada ciclo." />
-      </div>
-
-      <div className="card space-y-2">
-        <div className="font-semibold">Limite de área do painel (parâmetros 460/461)</div>
-        <p className="text-xs text-slate-500">Quanto o painel deixa a costura ir para cada lado, a partir da origem. Se o arquivo passar disso, a máquina dá <b>M-111</b>. Valores atuais = programa 102, que carregou. Quando conseguir a senha e aumentar o 460/461 no painel, coloque aqui os mesmos valores.</p>
-        <Check rotulo="Respeitar o limite do painel" valor={m.limPainel?.ativo !== false} onChange={(v) => set({ limPainel: { ...DEFAULT_MACHINE.limPainel, ...m.limPainel, ativo: v } })} desc="Ligado: a Mesa mostra o retângulo vermelho, o Organizar automático fica dentro dele e o arquivo não sai se passar." />
-        {m.limPainel?.ativo !== false && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {['xMais', 'xMenos', 'yMais', 'yMenos'].map((k) => (
-            <Num key={k} rotulo={`Para a ${nomesLimites(m)[k]}`} unid="mm" valor={(m.limPainel || DEFAULT_MACHINE.limPainel)[k]} step={0.5} min={1}
-              onChange={(v) => set({ limPainel: { ...DEFAULT_MACHINE.limPainel, ...m.limPainel, [k]: v } })}
-              desc={`Até onde o ponto pode ir para a ${nomesLimites(m)[k]}, medido da origem.`} />
-          ))}
-        </div>}
       </div>
 
       <PlacaGabarito m={m} set={set} />
