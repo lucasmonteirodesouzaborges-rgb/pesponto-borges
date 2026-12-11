@@ -133,3 +133,20 @@ export function resample(path, step, closed, cornerDeg = 25) {
   }
   return out; // fechado: último ponto = primeiro
 }
+
+// Gira pontos em volta da origem (graus, anti-horário)
+export function girarPts(pts, graus) {
+  const a = (graus * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return pts.map(([x, y]) => [x * c - y * s, x * s + y * c]);
+}
+
+// Ângulo que tira a inclinação: o que dá a menor caixa em volta (bom para peças com lados retos)
+export function anguloEndireitar(pts) {
+  let melhor = 0, menor = Infinity;
+  const testa = (g) => { const b = bbox([girarPts(pts, g)]); const a = b.w * b.h; if (a < menor) { menor = a; melhor = g; } };
+  // só corrige a inclinação (até 45° para cada lado); virar 90° fica no botão próprio
+  for (let g = -45; g <= 45; g += 1) testa(g);
+  const g0 = melhor;
+  for (let g = g0 - 1; g <= g0 + 1; g += 0.05) testa(g);
+  return Math.round(melhor * 100) / 100;
+}

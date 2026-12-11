@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { parseDxf } from '../core/dxfImport.js';
-import { area, bbox, offsetPolygon } from '../core/geom.js';
+import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
 import { DEFAULT_SEAM, seamStitches } from '../core/stitches.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
@@ -8,14 +8,15 @@ import Scanner from './Scanner.jsx';
 
 const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
 
-function Preview({ peca }) {
+function Preview({ peca, onToque, marcas = [] }) {
   const s = { ...DEFAULT_SEAM, ...peca.seam };
   const costuras = useMemo(() => { try { return seamStitches(peca); } catch { return []; } }, [peca]);
   const jan = useMemo(() => offsetPolygon(peca.contour, s.folgaJanela || 0), [peca]);
   const b = bbox([peca.contour]);
   const pad = 8;
   return (
-    <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}`} className="h-64 w-full rounded-md bg-slate-50">
+    <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}`} className={`h-64 w-full rounded-md bg-slate-50 ${onToque ? 'cursor-crosshair' : ''}`}
+      onClick={(e) => { if (!onToque) return; const sv = e.currentTarget; const q = sv.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(sv.getScreenCTM().inverse()); onToque([r.x, -r.y]); }}>
       <g transform="scale(1,-1)">
         {jan.map((j, i) => <path key={i} d={dPath(j, true)} fill="none" stroke="#b45309" strokeWidth={0.3} strokeDasharray="1 1" />)}
         <path d={dPath(peca.contour, true)} fill="#fef3c7" stroke="#92400e" strokeWidth={0.5} />
@@ -31,6 +32,8 @@ function Preview({ peca }) {
             {c.stitches.at(-1) && <circle cx={c.stitches.at(-1)[0]} cy={c.stitches.at(-1)[1]} r={1.3} fill="#dc2626" />}
           </g>
         ))}
+        {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={1.6} fill="#9333ea" />)}
+        {marcas.length === 2 && <line x1={marcas[0][0]} y1={marcas[0][1]} x2={marcas[1][0]} y2={marcas[1][1]} stroke="#9333ea" strokeWidth={0.6} />}
       </g>
     </svg>
   );
@@ -40,6 +43,7 @@ export default function Pecas({ proj, setProj, irPara }) {
   const [selId, setSelId] = useState(proj.pieces[0]?.id || null);
   const [msg, setMsg] = useState(null);
   const [scan, setScan] = useState(false);
+  const [alinhar, setAlinhar] = useState(null); // null | [] | [p1] (modo 2 pontos)
   const fileRef = useRef(null);
   const peca = proj.pieces.find((p) => p.id === selId);
 
@@ -63,6 +67,27 @@ export default function Pecas({ proj, setProj, irPara }) {
       addPeca({ id: uid('p'), nome: f.name.replace(/\.dxf$/i, ''), contour: c.contour, furos, dxfSeams, seam: { modo: dxfSeams.length ? 'dxf' : 'auto' } });
       setMsg({ ok: true, t: `Peça importada: ${b.w.toFixed(1)} × ${b.h.toFixed(1)} mm. Unidade do desenho: ${r.units === 'não informado' ? 'não informada (considerei mm)' : r.units}. Confira a medida com a peça real.` + (dxfSeams.length ? ` Achei ${dxfSeams.length} linha(s) de costura na camada COSTURA.` : '') + (r.warn.length ? ' Avisos: ' + r.warn.join('; ') : '') });
     } catch (err) { setMsg({ ok: false, t: 'Não consegui ler o DXF: ' + err.message }); }
+  };
+
+  // gira a peça de verdade (contorno, furos e linhas de costura do DXF) e centraliza de novo
+  const girarPeca = (graus) => {
+    if (!graus) return;
+    const g = (pts) => girarPts(pts, graus);
+    const novo = { contour: g(peca.contour), furos: (peca.furos || []).map(g), dxfSeams: (peca.dxfSeams || []).map((q) => ({ ...q, pts: g(q.pts) })) };
+    const c = centerPiece(novo.contour, [...novo.furos.map((p) => ({ pts: p })), ...novo.dxfSeams]);
+    const nf = novo.furos.length;
+    updPeca({ contour: c.contour, furos: c.extra.slice(0, nf).map((q) => q.pts), dxfSeams: c.extra.slice(nf) });
+  };
+  const toque = (p) => {
+    if (!alinhar) return;
+    const pts = [...alinhar, p];
+    if (pts.length < 2) { setAlinhar(pts); return; }
+    const ang = (Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180) / Math.PI;
+    // leva a linha para a horizontal ou vertical mais próxima
+    const alvo = Math.round(ang / 90) * 90;
+    girarPeca(Math.round((alvo - ang) * 100) / 100);
+    setAlinhar(null);
+    setMsg({ ok: true, t: `Peça girada ${(alvo - ang).toFixed(2)}° para a linha marcada ficar ${Math.abs(alvo) % 180 === 0 ? 'horizontal' : 'vertical'}.` });
   };
 
   const remover = () => {
@@ -106,7 +131,16 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
-              <Preview peca={peca} />
+              <Preview peca={peca} onToque={alinhar ? toque : null} marcas={alinhar || []} />
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold">Endireitar:</span>
+                <button className="btn" onClick={() => { const a = anguloEndireitar(peca.contour); girarPeca(a); setMsg({ ok: true, t: `Endireitada automaticamente: girada ${a.toFixed(2)}°.` }); }}>Automático</button>
+                <button className={alinhar ? 'btn-p' : 'btn'} onClick={() => setAlinhar(alinhar ? null : [])}>{alinhar ? `Toque no ${alinhar.length + 1}º ponto…` : 'Por 2 pontos de uma borda reta'}</button>
+                <button className="btn" onClick={() => girarPeca(-0.5)}>↻ 0,5°</button>
+                <button className="btn" onClick={() => girarPeca(0.5)}>↺ 0,5°</button>
+                <button className="btn" onClick={() => girarPeca(-90)}>↻ 90°</button>
+              </div>
+              {alinhar && <div className="mt-1 text-xs text-purple-800">Toque em dois pontos de uma borda que deveria ficar reta (deitada ou em pé). A peça gira para essa borda ficar alinhada.</div>}
               <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho grande = fim · bolinha vermelha = ponto curto demais (menos de 1 mm)</div>
             </div>
             <div className="card grid gap-3 sm:grid-cols-2">

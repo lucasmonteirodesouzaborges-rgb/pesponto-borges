@@ -8,7 +8,7 @@ import { writeDXF } from '../src/core/dxfExport.js';
 import { parseDxf } from '../src/core/dxfImport.js';
 import { autoNest } from '../src/core/nest.js';
 import { seamStitches } from '../src/core/stitches.js';
-import { length } from '../src/core/geom.js';
+import { length, girarPts, anguloEndireitar } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
 import { gerarGabarito } from '../src/core/gabarito.js';
 
@@ -76,6 +76,13 @@ const back = parseDxf(dxf);
 ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.contours.length} contorno, ${back.seams.length} costura`);
 
 testarScanner(ok);
+
+// 6. Endireitar peça escaneada torta
+{
+  const torto = girarPts(retanguloExemplo(100, 40).contour, 7.3);
+  const a = anguloEndireitar(torto);
+  ok(Math.abs(a + 7.3) < 0.1, `endireitar automático: retângulo torto 7,3° -> girar ${a}°`);
+}
 
 // 5. Gabarito
 {
