@@ -24,6 +24,22 @@ const maxp = Math.max(...s1.stitches.slice(1).map((p, i) => Math.hypot(p[0] - s1
 ok(maxp <= 3.05, `maior ponto do retângulo = ${maxp.toFixed(2)} mm (pedido 3,0)`);
 ok(s1.stitches.some(([x, y]) => Math.abs(x - 48.5) < 0.01 && Math.abs(y - 18.5) < 0.01), 'tem ponto exatamente no canto (48,5 ; 18,5)');
 
+// 1b. Início da volta a 0,3 mm de um canto não pode gerar ponto minúsculo
+for (const ini of [0.0011, 0.2510, 0.4989, 0.7473]) {
+  const r2 = retanguloExemplo(100, 40); r2.seam = { inicio: ini, arremate: { tipo: 'nenhum' } };
+  const st = seamStitches(r2)[0].stitches;
+  const mn = Math.min(...st.slice(1).map((p, i) => Math.hypot(p[0] - st[i][0], p[1] - st[i][1])));
+  ok(mn >= 1.0, `início em ${(ini * 100).toFixed(2)}%: menor ponto ${mn.toFixed(2)} mm`);
+}
+// borboleta: contorno cheio de detalhes pequenos
+{
+  const pts = []; for (let i = 0; i < 400; i++) { const t = (i / 400) * 2 * Math.PI; const r = 30 + 18 * Math.cos(4 * t) + 2 * Math.sin(37 * t); pts.push([r * Math.cos(t), r * Math.sin(t)]); }
+  const b = { id: 'b', contour: pts, seam: {} };
+  const ss = seamStitches(b);
+  const mn = Math.min(...ss.flatMap((q) => q.stitches.slice(1).map((p, i) => Math.hypot(p[0] - q.stitches[i][0], p[1] - q.stitches[i][1])).filter((d) => d > 0.05)));
+  ok(mn >= 1.0, `forma com detalhes pequenos: menor ponto ${mn.toFixed(2)} mm`);
+}
+
 // 2. Encaixe automático: 2 pares de traseiro na 350x200
 const tr = traseiroExemplo();
 const items = [1, 2].flatMap((n) => [{ piece: tr, mirror: false, rotulo: `${n}E` }, { piece: tr, mirror: true, rotulo: `${n}D` }]);

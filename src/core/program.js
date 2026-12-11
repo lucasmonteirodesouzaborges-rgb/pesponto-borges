@@ -99,13 +99,14 @@ export function buildProgram(project) {
   const cmds = [];
   const rel = ([x, y]) => ({ x: x - m.origemX, y: y - m.origemY });
   let nPts = 0, nCortes = 0, saltoMm = 0, maiorPonto = 0, menorPonto = Infinity;
+  const curtos = new Set();
   let pos = origin;
   order.forEach((q, k) => {
     saltoMm += dist(pos, q.stitches[0]);
     cmds.push({ t: 'jump', ...rel(q.stitches[0]), seam: k });
     for (let i = 1; i < q.stitches.length; i++) {
       const d = dist(q.stitches[i - 1], q.stitches[i]);
-      if (d > 0.05) { maiorPonto = Math.max(maiorPonto, d); menorPonto = Math.min(menorPonto, d); }
+      if (d > 0.05) { maiorPonto = Math.max(maiorPonto, d); menorPonto = Math.min(menorPonto, d); if (d < m.pontoMin) curtos.add(q.inst.rotulo || '?'); }
       cmds.push({ t: 'stitch', ...rel(q.stitches[i]), seam: k });
       nPts++;
     }
@@ -117,7 +118,7 @@ export function buildProgram(project) {
   cmds.push({ t: 'end' });
 
   if (maiorPonto > m.passoMax) avisos.push(`Há pontos de ${maiorPonto.toFixed(1)} mm, acima do máximo de ${m.passoMax} mm. Diminua o comprimento do ponto.`);
-  if (menorPonto < m.pontoMin && menorPonto !== Infinity) avisos.push(`Há pontos de ${menorPonto.toFixed(2)} mm, abaixo do mínimo de ${m.pontoMin} mm (risco de picotar o couro). Confira arremate e cantos.`);
+  if (menorPonto < m.pontoMin && menorPonto !== Infinity) avisos.push(`Peça ${[...curtos].join(', ')}: há pontos de ${menorPonto.toFixed(2)} mm, abaixo do mínimo de ${m.pontoMin} mm (risco de picotar o couro). Eles aparecem em vermelho na aba Peças e costura. Causa comum: arremate com ponto curto ou detalhe muito pequeno no desenho.`);
   const probs = checkLayout(project);
   Object.entries(probs).forEach(([id, p]) => {
     const inst = project.layout.find((x) => x.id === id);

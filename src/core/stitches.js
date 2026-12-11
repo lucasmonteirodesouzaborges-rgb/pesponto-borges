@@ -28,12 +28,24 @@ function pointsAt(path, dists) {
   return out;
 }
 
+// Junta pontos muito próximos (sobra de canto perto do início, detalhe minúsculo do desenho).
+// O primeiro e o último ponto nunca saem do lugar.
+export function limparCurtos(pts, min) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) if (dist(out[out.length - 1], pts[i]) >= min) out.push(pts[i]);
+  const last = pts[pts.length - 1];
+  while (out.length > 1 && dist(out[out.length - 1], last) < min) out.pop();
+  out.push(last);
+  return out;
+}
+
 // Divide o caminho em pontos e aplica o arremate. Devolve lista de pontos de costura.
 export function stitchPath(path, closed, s) {
   const p = closed ? path.concat([path[0]]) : path;
   const L = length(p, false);
   if (L < 0.5) return [];
-  let base = resample(path, s.ponto, closed);
+  let base = limparCurtos(resample(path, s.ponto, closed), Math.min(1.0, s.ponto * 0.5));
   const a = s.arremate || { tipo: 'nenhum' };
   const n = Math.max(0, Math.round(a.pontos || 0));
   const st = Math.max(0.3, a.passo || 1);

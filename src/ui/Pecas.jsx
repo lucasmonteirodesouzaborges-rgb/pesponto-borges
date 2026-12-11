@@ -22,7 +22,10 @@ function Preview({ peca }) {
         {costuras.map((c, i) => (
           <g key={i}>
             <path d={dPath(c.stitches, false)} fill="none" stroke="#1d4ed8" strokeWidth={0.35} />
-            {c.stitches.map(([x, y], k) => <circle key={k} cx={x} cy={y} r={0.35} fill="#1d4ed8" />)}
+            {c.stitches.map(([x, y], k) => {
+              const curto = k > 0 && Math.hypot(x - c.stitches[k - 1][0], y - c.stitches[k - 1][1]) > 0.05 && Math.hypot(x - c.stitches[k - 1][0], y - c.stitches[k - 1][1]) < 1.0;
+              return <circle key={k} cx={x} cy={y} r={curto ? 1.1 : 0.35} fill={curto ? '#dc2626' : '#1d4ed8'} />;
+            })}
             {c.stitches[0] && <circle cx={c.stitches[0][0]} cy={c.stitches[0][1]} r={1.3} fill="#16a34a" />}
             {c.stitches.at(-1) && <circle cx={c.stitches.at(-1)[0]} cy={c.stitches.at(-1)[1]} r={1.3} fill="#dc2626" />}
           </g>
@@ -101,7 +104,7 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
               <Preview peca={peca} />
-              <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho = fim</div>
+              <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho grande = fim · bolinha vermelha = ponto curto demais (menos de 1 mm)</div>
             </div>
             <div className="card grid gap-3 sm:grid-cols-2">
               {peca.dxfSeams?.length > 0 && (
