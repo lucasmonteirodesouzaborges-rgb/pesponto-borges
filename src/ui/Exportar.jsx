@@ -83,7 +83,8 @@ export default function Exportar({ proj, setProj, programa }) {
       <div className="card lg:col-span-2">
         <div className="mb-1 font-semibold">Antes de costurar (sempre)</div>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
-          <li>Copie o .DST para o pendrive e carregue no painel; aceite a conversão para NSP.</li>
+          <li>Copie o .DST para o pendrive (painel Dahao: dentro da pasta <b>dh_pat</b>, se não aparecer na raiz) e carregue no painel; aceite a conversão para NSP.</li>
+          <li>Se o painel acusar "fora da área" (E-015 ou M-016), confira os limites de costura nos parâmetros 460 e 461 do painel.</li>
           <li>Confira no painel se o desenho e as medidas batem com a tela daqui.</li>
           <li>Monte o gabarito e leve a agulha até a cruz da origem pelo painel. Se não coincidir, corrija a origem no painel.</li>
           <li>Rode sem linha, em velocidade mínima, com as mãos longe do gabarito.</li>

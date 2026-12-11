@@ -52,6 +52,8 @@ function Assistente({ m, set, fechar }) {
           <li>Use a placa padrão da máquina com um retalho de couro ou papelão preso.</li>
           <li>Primeiro rode cada arquivo <b>sem linha e em velocidade mínima</b>, com as mãos longe. Depois, com linha, só os que pedirem.</li>
           <li>Ao carregar, se o painel perguntar se converte o formato, confirme.</li>
+          <li>Painel Dahao: se o pendrive não mostrar os arquivos, coloque-os dentro de uma pasta chamada <b>dh_pat</b>.</li>
+          <li>Para rodar sem costurar, use a tecla de <b>costura de teste</b> do painel (Trial sewing).</li>
         </ul>
       </div>}
 
@@ -83,7 +85,7 @@ function Assistente({ m, set, fechar }) {
             <Opcao ativo={r.t3 === 'nada'} onClick={() => setR({ ...r, t3: 'nada' })}>Nada, só pulou</Opcao>
           </div>
           {r.t3 === 'parou' && <p className="mt-2 text-amber-800">A máquina vai parar entre as costuras para você cortar ou apertar o pedal. Dá para trocar a parada por corte depois, no próprio painel.</p>}
-          {r.t3 === 'nada' && <p className="mt-2 text-amber-800">O corte não será gravado no arquivo. Depois de carregar o programa, insira os cortes pelo painel (função de editar/inserir corte). Me avise: dá para investigar o formato NSP com amostras feitas no painel.</p>}
+          {r.t3 === 'nada' && <p className="mt-2 text-amber-800">O corte não será gravado no arquivo. Solução pelo painel Dahao: ligue o parâmetro <b>B-8 (corte antes do avanço)</b>, que corta a linha sozinho antes de cada salto entre costuras, e o <b>B-9 (corte no fim da costura)</b>. Depois rode o T2SALTO de novo para confirmar.</p>}
         </div>}
       </div>}
 
