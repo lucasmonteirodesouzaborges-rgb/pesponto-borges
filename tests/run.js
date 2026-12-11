@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { traseiroExemplo, retanguloExemplo, testPrograms } from '../src/core/samples.js';
-import { buildProgram, DEFAULT_MACHINE, checkLayout } from '../src/core/program.js';
+import { buildProgram, DEFAULT_MACHINE as DM, checkLayout, retanguloPainel } from '../src/core/program.js';
+const DEFAULT_MACHINE = { ...DM, limPainel: { ...DM.limPainel, ativo: false } }; // testes antigos: máquina sem limite de painel
 import { writeDST } from '../src/core/dst.js';
 import { writeDXF } from '../src/core/dxfExport.js';
 import { parseDxf } from '../src/core/dxfImport.js';
@@ -110,7 +111,7 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
     ok(Math.abs(len - length(seamStitches(pc2)[0].pts, false)) < 4, `  e com o mesmo tamanho (${len.toFixed(1)} mm)`);
   }
   // peça sem costura gera aviso
-  const projSem = { pieces: [{ ...r, seam: { ...r.seam, trechos: [] } }], layout: [{ pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] };
+  const projSem = { machine: DEFAULT_MACHINE, pieces: [{ ...r, seam: { ...r.seam, trechos: [] } }], layout: [{ pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] };
   const prS = buildProgram(projSem, { ...DEFAULT_MACHINE });
   ok(prS.avisos.some((a) => a.includes('sem nenhum trecho')), 'aviso de peça sem costura');
 }
@@ -127,8 +128,27 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   ok(true, 'tira estreita: nenhum ponto de arremate sai da peça (8 partidas x 3 tipos de arremate)');
   ok(pontosPerigosos(traseiroExemplo(), 0.8).length === 0 && pontosPerigosos(retanguloExemplo(100, 40), 0.8).length === 0, 'exemplos sem pontos perigosos');
   const r = retanguloExemplo(100, 40);
-  const pr = buildProgram({ pieces: [{ ...r, seam: { ...r.seam, distBorda: 0.5 } }], layout: [{ id: 'i1', pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] });
+  const pr = buildProgram({ machine: DEFAULT_MACHINE, pieces: [{ ...r, seam: { ...r.seam, distBorda: 0.5 } }], layout: [{ id: 'i1', pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] });
   ok(Object.keys(pr.probs).length === 1 && pr.probs.i1.includes('folga mínima da agulha'), 'costura a 0,5 mm da borda bloqueia o DST: ' + (pr.probs.i1 || ''));
+}
+
+// ---- Limite de área do painel (M-111) ----
+{
+  const M = { ...DM, origemX: 175, origemY: 100 }; // limite padrão = programa 102
+  const P = retanguloPainel(M);
+  ok(Math.abs(P.y0 - (100 - 41.8)) < 1e-9 && Math.abs(P.x1 - (175 + 57.2)) < 1e-9, 'retângulo do painel = 102 a partir da origem');
+  const Mi = { ...M, inverterY: true };
+  ok(Math.abs(retanguloPainel(Mi).y1 - (100 + 41.8)) < 1e-9, 'eixo Y invertido troca frente e fundo');
+  const r = retanguloExemplo(80, 40);
+  const dentro = buildProgram({ machine: M, pieces: [r], layout: [{ id: 'a', pieceId: r.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] });
+  ok(!Object.keys(dentro.probs).length, 'peça 80x40 no centro: aceita');
+  const fora = buildProgram({ machine: M, pieces: [r], layout: [{ id: 'a', pieceId: r.id, x: 175, y: 70, rot: 0, mirror: false, rotulo: 'A' }] });
+  ok(fora.probs.a && fora.probs.a.includes('M-111'), 'peça 30 mm para a frente: bloqueada (' + (fora.probs.a || '') + ')');
+  const n = autoNest([{ piece: r, mirror: false, rotulo: 'A' }, { piece: r, mirror: true, rotulo: 'B' }], M);
+  const prN = buildProgram({ machine: M, pieces: [r], layout: n.posicoes.map((p, i) => ({ id: 'n' + i, ...p })) });
+  ok(n.posicoes.length === 2 && !Object.keys(prN.probs).length, `organizar automático respeita o limite: ${n.posicoes.length} peças, problemas ${JSON.stringify(prN.probs)}`);
+  const nT = autoNest([{ piece: traseiroExemplo(), mirror: false, rotulo: 'T' }], M);
+  ok(nT.posicoes.length === 0 && nT.sobra.length === 1, 'traseiro de 168 mm não cabe no limite atual: fica fora (precisa da senha do painel)');
 }
 
 testarScanner(ok);

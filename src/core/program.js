@@ -23,7 +23,29 @@ export const DEFAULT_MACHINE = {
   ppm: 1500,             // velocidade média de costura para estimar tempo (pontos por minuto)
   folgaAgulha: 0.8,      // distância mínima de qualquer ponto até a borda da janela (agulha não bate no gabarito), mm
   espacoJanelas: 6,      // distância mínima entre janelas do gabarito, mm
+  // Limite de área aceito pelo PAINEL (parâmetros 460/461), medido da origem, nos eixos do arquivo DST.
+  // Valores iniciais = programa 102, que carregou (o 103 passou 3 mm na frente e deu M-111).
+  limPainel: { ativo: true, xMais: 57.2, xMenos: 53.7, yMais: 47.5, yMenos: 41.8 },
 };
+
+// Retângulo (na mesa, mm) onde os PONTOS podem ficar para o painel aceitar o arquivo. null = sem limite.
+export function retanguloPainel(machine) {
+  const m = { ...DEFAULT_MACHINE, ...machine };
+  const L = m.limPainel;
+  if (!L || !L.ativo) return null;
+  const ex = m.escalaX || 1, ey = m.escalaY || 1;
+  const [x0, x1] = m.inverterX ? [-L.xMais / ex, L.xMenos / ex] : [-L.xMenos / ex, L.xMais / ex];
+  const [y0, y1] = m.inverterY ? [-L.yMais / ey, L.yMenos / ey] : [-L.yMenos / ey, L.yMais / ey];
+  return { x0: m.origemX + x0, x1: m.origemX + x1, y0: m.origemY + y0, y1: m.origemY + y1 };
+}
+// nome físico de cada limite (depende da calibração dos eixos)
+export function nomesLimites(machine) {
+  const m = { ...DEFAULT_MACHINE, ...machine };
+  return {
+    xMais: m.inverterX ? 'esquerda' : 'direita', xMenos: m.inverterX ? 'direita' : 'esquerda',
+    yMais: m.inverterY ? 'frente' : 'fundo', yMenos: m.inverterY ? 'fundo' : 'frente',
+  };
+}
 
 // Polígonos da peça já posicionada na mesa
 export function placedContour(piece, inst) {
@@ -41,6 +63,7 @@ export function checkLayout(project) {
   const m = { ...DEFAULT_MACHINE, ...project.machine };
   const byId = Object.fromEntries(project.pieces.map((p) => [p.id, p]));
   const probs = {};
+  const P = retanguloPainel(m);
   const polys = project.layout.map((inst) => {
     const pc = byId[inst.pieceId];
     return pc ? placedWindow(pc, inst) : [];
@@ -51,6 +74,14 @@ export function checkLayout(project) {
     const lim = { x0: m.margem, y0: m.margem, x1: m.areaX - m.margem, y1: m.areaY - m.margem - (m.faixaBarra || 0) };
     const tol = 0.15;
     if (b.x0 < lim.x0 - tol || b.y0 < lim.y0 - tol || b.x1 > lim.x1 + tol || b.y1 > lim.y1 + tol) probs[inst.id] = 'fora da área';
+    if (P) {
+      let pts = [];
+      try { pts = seamStitches(byId[inst.pieceId]).flatMap((q) => transformPts(q.stitches, inst)); } catch { /* sem costura */ }
+      if (pts.length) {
+        const sb = bbox([pts]);
+        if (sb.x0 < P.x0 - 0.05 || sb.x1 > P.x1 + 0.05 || sb.y0 < P.y0 - 0.05 || sb.y1 > P.y1 + 0.05) probs[inst.id] = probs[inst.id] || 'passa do limite de área do painel (daria M-111 na máquina)';
+      }
+    }
     for (let j = 0; j < i; j++) {
       if (!polys[j].length) continue;
       const a = offsetPolygon(polys[i][0], m.espacoJanelas / 2, false);
@@ -141,9 +172,21 @@ export function buildProgram(project) {
     }
   });
   Object.entries(probs).forEach(([id, p]) => {
+    if (id.startsWith('_')) return;
     const inst = project.layout.find((x) => x.id === id);
     avisos.push(`Peça ${inst?.rotulo || ''}: ${p}.`);
   });
+  const P = retanguloPainel(m);
+  if (P) {
+    const pts = cmds.filter((c) => c.t === 'stitch' || c.t === 'jump').map((c) => [c.x + m.origemX, c.y + m.origemY]);
+    if (pts.length) {
+      const b = bbox([pts]);
+      if (b.x0 < P.x0 - 0.05 || b.x1 > P.x1 + 0.05 || b.y0 < P.y0 - 0.05 || b.y1 > P.y1 + 0.05) {
+        probs._painel = 'o programa passa do limite de área do painel';
+        avisos.push('O programa passa do limite de área que o painel aceita (retângulo vermelho na Mesa). Na máquina daria M-111. Aproxime as peças da origem ou gire.');
+      }
+    }
+  }
   const minutos = nPts / m.ppm + saltoMm / 1000 / 0.3 / 60 + nCortes * 1.2 / 60;
   return {
     cmds, order, avisos, probs,

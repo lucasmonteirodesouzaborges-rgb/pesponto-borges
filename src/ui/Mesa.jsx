@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { transformPts, bbox } from '../core/geom.js';
 import { seamPaths } from '../core/stitches.js';
-import { placedWindow } from '../core/program.js';
+import { placedWindow, retanguloPainel } from '../core/program.js';
 import { autoNest } from '../core/nest.js';
 import { uid } from '../core/samples.js';
 
@@ -103,8 +103,10 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
   const adicionar = (par) => {
     const pc = byId[pecaAdd];
     if (!pc) return;
-    const novos = [{ id: uid('i'), pieceId: pc.id, x: m.areaX / 2, y: m.areaY / 2, rot: 0, mirror: false, rotulo: proximoRotulo(proj.layout, 'E') }];
-    if (par) novos.push({ id: uid('i'), pieceId: pc.id, x: m.areaX / 2 + 10, y: m.areaY / 2 + 10, rot: 0, mirror: true, rotulo: proximoRotulo(proj.layout, 'D') });
+    const Pp = retanguloPainel(m);
+    const cx0 = Pp ? (Pp.x0 + Pp.x1) / 2 : m.areaX / 2, cy0 = Pp ? (Pp.y0 + Pp.y1) / 2 : m.areaY / 2;
+    const novos = [{ id: uid('i'), pieceId: pc.id, x: cx0, y: cy0, rot: 0, mirror: false, rotulo: proximoRotulo(proj.layout, 'E') }];
+    if (par) novos.push({ id: uid('i'), pieceId: pc.id, x: cx0 + 10, y: cy0 + 10, rot: 0, mirror: true, rotulo: proximoRotulo(proj.layout, 'D') });
     const layout = [...proj.layout, ...novos];
     organizar(layout);
   };
@@ -152,6 +154,7 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
   }
 
   const W = m.areaX + PAD * 2, H = m.areaY + PAD * 2;
+  const P = retanguloPainel(m);
   const grade = [];
   for (let x = 0; x <= m.areaX; x += 10) grade.push(<line key={'x' + x} x1={x} y1={0} x2={x} y2={m.areaY} stroke={x % 50 ? '#e2e8f0' : '#cbd5e1'} strokeWidth={0.3} />);
   for (let y = 0; y <= m.areaY; y += 10) grade.push(<line key={'y' + y} x1={0} y1={y} x2={m.areaX} y2={y} stroke={y % 50 ? '#e2e8f0' : '#cbd5e1'} strokeWidth={0.3} />);
@@ -175,6 +178,7 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
             {grade}
             <rect x={0} y={0} width={m.areaX} height={m.areaY} fill="none" stroke="#475569" strokeWidth={0.8} />
             <rect x={m.margem} y={m.margem} width={m.areaX - 2 * m.margem} height={m.areaY - 2 * m.margem - (m.faixaBarra || 0)} fill="none" stroke="#94a3b8" strokeWidth={0.4} strokeDasharray="2 2" />
+            {P && <rect x={P.x0} y={P.y0} width={P.x1 - P.x0} height={P.y1 - P.y0} fill="#fecaca" fillOpacity={0.12} stroke="#dc2626" strokeWidth={0.6} strokeDasharray="3 2" />}
             {m.faixaBarra > 0 && <rect x={0} y={m.areaY - m.faixaBarra} width={m.areaX} height={m.faixaBarra} fill="#fde68a" opacity={0.5} />}
             {geo.map((g) => {
               const prob = programa.probs?.[g.inst.id];
@@ -207,6 +211,7 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
           <text x={PAD + m.origemX} y={ty(m.origemY) + 10} textAnchor="middle" fontSize={5.5} fill="#dc2626">origem</text>
           <text x={PAD} y={PAD - 4} fontSize={5.5} fill="#64748b">fundo (lado da barra de arraste)</text>
           <text x={PAD} y={H - 1} fontSize={5.5} fill="#64748b">frente (operador) · área {m.areaX} × {m.areaY} mm · grade de 10 mm</text>
+          {P && <text x={PAD + P.x0} y={ty(P.y1) - 1.5} fontSize={4.5} fill="#dc2626">limite do painel: os pontos têm que ficar aqui dentro</text>}
         </svg>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button className="btn-v" onClick={() => setSim((s) => ({ ...s, on: !s.on, i: s.i >= totalPontos ? 0 : s.i }))}>{sim.on ? '⏸ Pausar' : '▶ Simular costura'}</button>

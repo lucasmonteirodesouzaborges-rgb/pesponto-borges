@@ -6,7 +6,7 @@ const K_LISTA = 'pesponto:biblioteca';
 const K_MAQ = 'pesponto:maquina';        // formato antigo (uma máquina só)
 const K_MAQS = 'pesponto:maquinas';      // lista de máquinas
 const K_MAQ_ATIVA = 'pesponto:maquinaAtiva';
-export const VERSAO_APP = 'v9';
+export const VERSAO_APP = 'v10';
 
 export function novoProjeto(nome = 'Novo programa') {
   return { formato: 1, nome, numero: '101', criado: new Date().toISOString(), pieces: [], layout: [], machine: carregarMaquina() };
