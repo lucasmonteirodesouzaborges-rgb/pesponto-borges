@@ -10,6 +10,7 @@ import { autoNest } from '../src/core/nest.js';
 import { seamStitches } from '../src/core/stitches.js';
 import { length } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
+import { gerarGabarito } from '../src/core/gabarito.js';
 
 let falhas = 0;
 const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
@@ -75,6 +76,21 @@ const back = parseDxf(dxf);
 ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.contours.length} contorno, ${back.seams.length} costura`);
 
 testarScanner(ok);
+
+// 5. Gabarito
+{
+  const g = gerarGabarito(project, { camadas: 3, corte: 'router' });
+  const lido = parseDxf(g.dxf);
+  ok(g.resumo.placas.length === 3 && g.resumo.janelas === 4, `gabarito 3 placas: ${g.resumo.placas.join('/')}, ${g.resumo.janelas} janelas, tampa em ${g.resumo.partesTampa} parte(s), ${lido.contours.length} recortes no DXF`);
+  ok(g.resumo.partesTampa === 1, 'traseiro com pontas sem costura: tampa inteira, sem miolo solto');
+  ok(g.avisos.some((a) => a.includes('provisório')), 'avisa que a placa ainda é provisória');
+  const pr = { machine: DEFAULT_MACHINE, pieces: [{ ...ret, seam: {} }], layout: [{ id: 'r', pieceId: ret.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: '1E' }] };
+  const g2 = gerarGabarito(pr, {});
+  ok(g2.resumo.partesTampa > 1 && g2.avisos.some((a) => a.includes('miolo')), `costura fechada: avisa miolo solto (tampa em ${g2.resumo.partesTampa} partes)`);
+  let erro = ''; try { gerarGabarito(project, { material: 'policarbonato', corte: 'laser' }); } catch (e) { erro = e.message; }
+  ok(erro.includes('Policarbonato'), 'bloqueia policarbonato no laser');
+  fs.writeFileSync('tests/out/gabarito.dxf', g.dxf);
+}
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
 process.exit(falhas ? 1 : 0);

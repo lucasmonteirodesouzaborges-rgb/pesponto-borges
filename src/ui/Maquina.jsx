@@ -4,6 +4,7 @@ import { testPrograms } from '../core/samples.js';
 import { writeDST } from '../core/dst.js';
 import { baixar, listarMaquinas, ativarMaquina, removerMaquina } from '../store.js';
 import { Num, Sel, Check } from './Campo.jsx';
+import { DEFAULT_PLACA, lerFuros } from '../core/gabarito.js';
 
 // Arquivos de teste saem SEMPRE "crus" (sem inversão nem correção), para medir a máquina como ela é.
 const baixarTeste = (t) => baixar(`${t.nome}.DST`, writeDST(t.cmds, { nome: t.nome, corte: t.corte }).bytes);
@@ -184,6 +185,8 @@ export default function Maquina({ maquina, setMaquina }) {
         <Num rotulo="Velocidade média" unid="pontos/min" valor={m.ppm} onChange={(v) => set({ ppm: v })} step={50} desc="Só para estimar o tempo de cada ciclo." />
       </div>
 
+      <PlacaGabarito m={m} set={set} />
+
       <div className="card space-y-3">
         <button className="text-sm font-semibold text-blue-800" onClick={() => setAvancado(!avancado)}>{avancado ? '▾' : '▸'} Ajustes avançados (preenchidos pelo assistente)</button>
         {avancado && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -203,6 +206,31 @@ export default function Maquina({ maquina, setMaquina }) {
           </div>
         </div>}
       </div>
+    </div>
+  );
+}
+
+function PlacaGabarito({ m, set }) {
+  const pl = { ...DEFAULT_PLACA, largura: m.areaX + 40, altura: m.areaY + 40, ...(m.placa || {}) };
+  const setP = (ch) => set({ placa: { ...pl, ...ch } });
+  const furos = lerFuros(pl.furos);
+  return (
+    <div className="card space-y-3">
+      <div className="font-semibold">Placa do gabarito (copiada da placa padrão da máquina)</div>
+      <div className={`rounded-md p-2 text-sm ${pl.cadastrada ? 'bg-green-50 text-green-900' : 'bg-amber-100 text-amber-900'}`}>
+        {pl.cadastrada ? '✓ Medidas cadastradas: o gabarito sai pronto para cortar no material definitivo.' : '⚠ Ainda provisório. Tire a placa padrão de alumínio da máquina, meça e preencha abaixo. Até lá, corte só gabarito de prova (papelão ou MDF).'}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Num rotulo="Largura da placa" unid="mm" valor={pl.largura} onChange={(v) => setP({ largura: v })} step={0.5} desc="Da esquerda para a direita, olhando da posição do operador." />
+        <Num rotulo="Profundidade da placa" unid="mm" valor={pl.altura} onChange={(v) => setP({ altura: v })} step={0.5} desc="Da borda da frente até a borda do fundo." />
+        <Num rotulo="Raio dos cantos" unid="mm" valor={pl.raioCanto} onChange={(v) => setP({ raioCanto: v })} step={0.5} desc="Arredondamento dos 4 cantos da placa." />
+        <Num rotulo="Área de costura: distância da borda esquerda" unid="mm" valor={pl.areaX} onChange={(v) => setP({ areaX: v })} step={0.5} desc="Com a placa montada: da borda esquerda da placa até o limite esquerdo onde a agulha alcança." />
+        <Num rotulo="Área de costura: distância da borda da frente" unid="mm" valor={pl.areaY} onChange={(v) => setP({ areaY: v })} step={0.5} desc="Da borda da frente da placa até o limite da frente onde a agulha alcança." />
+      </div>
+      <label className="campo block text-sm"><span className="font-semibold">Furos de fixação (um por linha: X ; Y ; diâmetro, em mm)</span>
+        <textarea className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm" rows={4} value={pl.furos} placeholder={'15;225;6\n375;225;6'} onChange={(e) => setP({ furos: e.target.value })} />
+        <span className="text-xs text-slate-500">X e Y medidos do canto esquerdo da frente da placa até o centro do furo. Inclua pinos e furos de parafuso. {furos.length} furo(s) lido(s).</span></label>
+      <Check rotulo="Medidas conferidas com a placa real" valor={pl.cadastrada} onChange={(v) => setP({ cadastrada: v })} desc="Marque só depois de medir. Sem isso o software avisa que o gabarito é provisório." />
     </div>
   );
 }

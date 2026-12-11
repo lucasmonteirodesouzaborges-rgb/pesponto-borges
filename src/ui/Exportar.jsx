@@ -1,15 +1,19 @@
 import React, { useMemo } from 'react';
 import { writeDST } from '../core/dst.js';
-import { writeDXF } from '../core/dxfExport.js';
 import { transformPts, bbox } from '../core/geom.js';
 import { placedWindow } from '../core/program.js';
 import { seamPaths } from '../core/stitches.js';
 import { baixar } from '../store.js';
+import { gerarGabarito, DEFAULT_OPC } from '../core/gabarito.js';
+import { Sel, Num } from './Campo.jsx';
 
 const nomeSeguro = (s) => (s || 'programa').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 _.-]/g, '').trim().replace(/\s+/g, '_') || 'programa';
 
 export default function Exportar({ proj, setProj, programa }) {
   const m = proj.machine;
+  const [opc, setOpc] = React.useState({ ...DEFAULT_OPC, ...(proj.gabarito || {}) });
+  const setO = (ch) => { const n = { ...opc, ...ch }; setOpc(n); setProj({ ...proj, gabarito: n }); };
+  const gab = React.useMemo(() => { try { return { ...gerarGabarito(proj, opc), erro: null }; } catch (e) { return { erro: e.message, avisos: [] }; } }, [proj, opc]);
   const byId = Object.fromEntries(proj.pieces.map((p) => [p.id, p]));
   const pronto = programa.stats?.pecas > 0 && !Object.keys(programa.probs || {}).length;
 
@@ -24,17 +28,7 @@ export default function Exportar({ proj, setProj, programa }) {
     baixar(`${nome}.DST`, r.bytes);
   };
 
-  const baixarDXF = () => {
-    const linhas = {
-      AREA_COSTURA: [{ pts: [[0, 0], [m.areaX, 0], [m.areaX, m.areaY], [0, m.areaY]], closed: true }],
-      JANELAS_CORTE: geom.flatMap((g) => g.janela.map((p) => ({ pts: p, closed: true }))),
-      COSTURA_REFERENCIA: geom.flatMap((g) => g.costuras),
-      ORIGEM: [{ pts: [[m.origemX - 5, m.origemY], [m.origemX + 5, m.origemY]] }, { pts: [[m.origemX, m.origemY - 5], [m.origemX, m.origemY + 5]] }],
-    };
-    const textos = geom.map((g) => { const b = bbox([g.contorno]); return { layer: 'GRAVAR_TEXTO', x: b.x0, y: b.y1 + 2, h: 3.5, txt: `${g.inst.rotulo}` }; });
-    textos.push({ layer: 'GRAVAR_TEXTO', x: 5, y: m.areaY - 8, h: 4, txt: `${proj.nome} - PROG ${proj.numero} - FACE PARA CIMA` });
-    baixar(`${nomeSeguro(proj.nome)}_gabarito.dxf`, writeDXF({ linhas, textos }), 'application/dxf');
-  };
+  const baixarDXF = () => { if (gab.dxf) baixar(`${nomeSeguro(proj.nome)}_gabarito_${opc.corte}.dxf`, gab.dxf, 'application/dxf'); };
 
   // folha 1:1 para imprimir em tamanho real e conferir peça/gabarito
   const baixarFolha = () => {
@@ -74,9 +68,21 @@ export default function Exportar({ proj, setProj, programa }) {
         {!pronto && <div className="text-sm text-red-700">Resolva os avisos (peças fora da área ou encostadas) antes de exportar.</div>}
       </div>
       <div className="card space-y-3">
-        <div className="font-semibold">Gabarito</div>
-        <button className="btn w-full" onClick={baixarDXF} disabled={!geom.length}>Baixar DXF do gabarito (router / laser)</button>
-        <p className="text-xs text-slate-500">Camadas: JANELAS_CORTE (cortar), GRAVAR_TEXTO (gravar rótulos), COSTURA_REFERENCIA e AREA_COSTURA (só referência, não cortar), ORIGEM. A placa externa e os furos de fixação entram quando as medidas da placa da máquina forem cadastradas. Policarbonato: só router. Acrílico: router ou laser.</p>
+        <div className="font-semibold">Gabarito para corte</div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Sel rotulo="Material" valor={opc.material} onChange={(v) => setO({ material: v })} opcoes={[['acrilico', 'Acrílico'], ['policarbonato', 'Policarbonato']]} desc="Policarbonato: só router." />
+          <Sel rotulo="Onde vai cortar" valor={opc.corte} onChange={(v) => setO({ corte: v })} opcoes={[['router', 'Router (fresa)'], ['laser', 'Laser']]} />
+          <Sel rotulo="Montagem" valor={String(opc.camadas)} onChange={(v) => setO({ camadas: +v })} opcoes={[['3', '3 placas: base + encaixe + tampa'], ['2', '2 placas: base com rebaixo + tampa (router)']]} desc="O rebaixo é fresado na profundidade do couro." />
+          {opc.corte === 'router' && <Num rotulo="Diâmetro da fresa" unid="mm" valor={opc.fresa} onChange={(v) => setO({ fresa: v })} step={0.5} desc="Os cantos internos saem com o raio da fresa." />}
+          <Num rotulo="Rasgo da agulha (base)" unid="mm" valor={opc.rasgoAgulha} onChange={(v) => setO({ rasgoAgulha: v })} step={0.5} desc="Largura do rasgo por onde a agulha atravessa a base." />
+          <Num rotulo="Folga do calcador (tampa)" unid="mm" valor={opc.folgaCalcador} onChange={(v) => setO({ folgaCalcador: v })} step={0.1} desc="Sobra de cada lado do calcador no rasgo da tampa." />
+        </div>
+        {gab.erro ? <div className="rounded-md bg-red-50 p-2 text-sm text-red-800">{gab.erro}</div> : (
+          <div className="text-sm text-slate-700">Placas: {gab.resumo?.placas.join(', ')} · {gab.resumo?.largura} × {gab.resumo?.altura} mm · rasgo da tampa {gab.resumo?.rasgoTampa.toFixed(1)} mm · {gab.resumo?.janelas} janela(s) · {gab.resumo?.furos} furo(s)</div>
+        )}
+        {gab.avisos?.length > 0 && <ul className="space-y-1 rounded-md bg-amber-50 p-2 text-sm text-amber-900">{gab.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
+        <button className="btn-p w-full" onClick={baixarDXF} disabled={!gab.dxf} style={{ opacity: gab.dxf ? 1 : 0.5 }}>Baixar DXF do gabarito</button>
+        <p className="text-xs text-slate-500">Camadas do arquivo: CORTE (cortar atravessando), REBAIXO (fresar na profundidade do couro), GRAVAR (textos e cruz da origem, só marcar) e REFERENCIA (não cortar). As placas vêm lado a lado. Laser: ajuste a compensação do feixe (kerf) no programa do laser.</p>
         <button className="btn w-full" onClick={baixarFolha} disabled={!geom.length}>Baixar folha 1:1 para imprimir</button>
         <p className="text-xs text-slate-500">Imprima em tamanho real e meça a régua de 100 mm. Coloque a peça e o gabarito cortado em cima para conferir antes da máquina.</p>
       </div>
