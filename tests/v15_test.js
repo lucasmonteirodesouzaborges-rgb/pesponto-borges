@@ -108,6 +108,20 @@ export async function testarV16(ok) {
   const { trechosLentos, ajustesPainel, alcanceDaOrigem } = await import('../src/core/painel.js');
   const { buildProgram, DEFAULT_MACHINE } = await import('../src/core/program.js');
   const { retanguloExemplo, traseiroExemplo } = await import('../src/core/samples.js');
+  // calibração do scanner vai no backup; restaurar não troca a que já existe
+  {
+    const st = await import('../src/store.js');
+    st.apagarPerfilScanner();
+    st.salvarPerfilScanner({ dpi: 300, x: 0.0844, y: 0.0849, data: '2026-12-12', erroX: 0.3, erroY: -0.3 });
+    const bk = st.backupCompleto();
+    ok(bk.scanner && bk.scanner.x === 0.0844, 'backup leva a calibração do scanner');
+    st.restaurarBackup({ ...bk, scanner: { dpi: 300, x: 1, y: 1 } });
+    ok(st.perfilScanner().x === 0.0844, 'restaurar não troca a calibração que já existe');
+    st.apagarPerfilScanner();
+    st.restaurarBackup(bk);
+    ok(st.perfilScanner()?.y === 0.0849, 'restaurar traz a calibração quando não há nenhuma');
+    st.apagarPerfilScanner();
+  }
   // reta comprida: nada lento; quadrado: 4 cantos
   const reta = Array.from({ length: 30 }, (_, i) => [i * 3, 0]);
   ok(trechosLentos(reta).length === 0, 'reta: nenhum trecho lento');

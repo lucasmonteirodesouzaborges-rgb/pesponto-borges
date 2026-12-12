@@ -1,6 +1,6 @@
 // Leitura de peça escaneada: separa a peça do fundo e devolve o contorno em mm.
 // Trabalha com {width, height, data: RGBA} (igual ao ImageData do navegador).
-import { area, dist } from './geom.js';
+import { area, dist, girarPts, anguloEndireitar } from './geom.js';
 
 // ---------- resolução gravada no arquivo (DPI) ----------
 export function lerDPI(buf) {
@@ -57,6 +57,15 @@ function exifDPI(b, t) {
   if (!xr || xr <= 72) return null;
   const dpi = unit === 3 ? xr * 2.54 : xr;
   return { x: dpi, y: dpi, fonte: 'EXIF' };
+}
+
+// O scanner grava a imagem com "gama" (sRGB): o pixel meio peça/meio fundo não fica na cor do meio.
+// Volta para luz linear para que o valor do pixel diga quanto dele é peça (borda certa a ~0,01 mm).
+const LIN = new Float32Array(256).map((_, v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+function campoLinear(data, fc, pc) {
+  const f = fc.map((c) => LIN[Math.round(c)]), v = pc.map((c, k) => LIN[Math.round(c)] - f[k]);
+  const vv = v[0] ** 2 + v[1] ** 2 + v[2] ** 2 || 1e-9;
+  return (p) => { const i = 4 * p; return ((LIN[data[i]] - f[0]) * v[0] + (LIN[data[i + 1]] - f[1]) * v[1] + (LIN[data[i + 2]] - f[2]) * v[2]) / vv; };
 }
 
 // ---------- separação peça x fundo ----------
@@ -124,8 +133,11 @@ export function componentes(mask, W, H) {
   return { lab, comps };
 }
 
-// Contorno externo com precisão abaixo do pixel: borra levemente a máscara e segue a linha de 50%.
-export function contornoSubpixel(lab, id, W, H, comp) {
+// Contorno externo com precisão abaixo do pixel.
+// Sem "campo": borra levemente a máscara e segue a linha de 50%.
+// Com "campo(p)" (0 = fundo, 1 = peça, valor contínuo da cor do pixel): na faixa da borda usa a cor de verdade,
+// e a linha de 50% cai onde o pixel é metade peça, metade fundo (a borda real, sem o arredondamento da máscara).
+export function contornoSubpixel(lab, id, W, H, comp, campo = null) {
   const pad = 3;
   const x0 = Math.max(0, comp.x0 - pad), y0 = Math.max(0, comp.y0 - pad);
   const x1 = Math.min(W - 1, comp.x1 + pad), y1 = Math.min(H - 1, comp.y1 + pad);
@@ -141,6 +153,20 @@ export function contornoSubpixel(lab, id, W, H, comp) {
     for (const q of viz) if (q >= 0 && !fora[q] && m[q] < 0.5) { fora[q] = 1; pilha.push(q); }
   }
   for (let i = 0; i < w * h; i++) if (!fora[i]) m[i] = 1;
+  if (campo) {
+    // faixa de 2 pixels em volta da borda: troca o 0/1 da máscara pela cor real do pixel
+    const R = 2, g = new Float32Array(m);
+    for (let y = R; y < h - R; y++) for (let x = R; x < w - R; x++) {
+      const i = y * w + x;
+      let borda = false;
+      for (let dy = -R; dy <= R && !borda; dy++) for (let dx = -R; dx <= R; dx++) if (m[i + dy * w + dx] !== m[i]) { borda = true; break; }
+      if (!borda) continue;
+      const X = x + x0 - 1, Y = y + y0 - 1;
+      if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+      g[i] = Math.max(0, Math.min(1, campo(Y * W + X)));
+    }
+    m.set(g);
+  }
   // borrão leve (3x3) para a borda ficar suave e com posição entre pixels
   const f = new Float32Array(w * h);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
@@ -297,7 +323,8 @@ function mascaraPorCor(img, sem, raio = 40) {
     const okCor = sPeca < 30 || sat(data, i) > sPeca * 0.35;
     mask[p] = t > 0.5 && okCor ? 1 : 0;
   }
-  return { mask: abrir(mask, W, H, 2), corPeca: pc, corFundo: fc };
+  // valor contínuo de cada pixel entre a cor do fundo (0) e a da peça (1), para achar a borda entre pixels
+  return { mask: abrir(mask, W, H, 2), corPeca: pc, corFundo: fc, campo: campoLinear(data, fc, pc) };
 }
 
 // Fluxo completo: imagem -> contorno da peça em mm (Y para cima), opcionalmente espelhado
@@ -327,9 +354,11 @@ export function suavizar(pts, sigmaMm) {
   });
 }
 
-export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar = false, tolerancia = 0.05, suave = 0 } = {}) {
+// mmPorPx: número (igual nos dois eixos) ou {x, y} (scanner calibrado por eixo)
+export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar = false, tolerancia = 0.05, suave = 0, bordaExata = true } = {}) {
   const { width: W, height: H } = img;
-  let lab, comps, T = limiar, claro = false, metodo = 'fundo';
+  const kx = typeof mmPorPx === 'object' ? mmPorPx.x : mmPorPx, ky = typeof mmPorPx === 'object' ? mmPorPx.y : mmPorPx;
+  let lab, comps, T = limiar, claro = false, metodo = 'fundo', campo = null;
   const sem = limiar === null ? semente(img, escolher) : null;
   if (sem) {
     // método 1: pela cor da peça (cartão kraft, couro colorido, fundo não uniforme)
@@ -337,6 +366,7 @@ export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar
     const r = mascaraPorCor(img, sem);
     ({ lab, comps } = componentes(r.mask, W, H));
     T = 0;
+    campo = r.campo;
   } else {
     // método 2: pela diferença para a cor do fundo (fundo liso: preto fosco ou branco)
     const md = mapaDiferenca(img);
@@ -345,19 +375,26 @@ export function lerPeca(img, { mmPorPx, limiar = null, escolher = null, espelhar
     const mask = new Uint8Array(W * H);
     for (let i = 0; i < md.d.length; i++) mask[i] = md.d[i] > T ? 1 : 0;
     ({ lab, comps } = componentes(abrir(mask, W, H, 1), W, H));
+    // cor típica da peça (mediana dentro dela): o pixel de borda fica entre ela e o fundo
+    const big = comps[0];
+    if (big) {
+      const cor = [[], [], []]; const passo = Math.max(1, Math.floor(Math.sqrt(big.px / 3000)));
+      for (let y = big.y0; y <= big.y1; y += passo) for (let x = big.x0; x <= big.x1; x += passo) if (lab[y * W + x] === big.id) { const i = 4 * (y * W + x); for (let c = 0; c < 3; c++) cor[c].push(img.data[i + c]); }
+      campo = campoLinear(img.data, md.fundo, cor.map(mediana));
+    }
   }
   const validos = comps.filter((c) => c.px > 400);
   if (!validos.length) throw new Error('Não encontrei nenhuma peça na imagem. Toque em cima da peça, ou use fundo liso (preto fosco para peça clara, branco para peça escura).');
   let comp = validos.find((c) => !c.tocaBorda) || validos[0];
   if (escolher) { const id = lab[escolher[1] * W + escolher[0]]; const c = comps.find((q) => q.id === id); if (c) comp = c; }
-  const px = contornoSubpixel(lab, comp.id, W, H, comp);
-  const mm = px.map(([x, y]) => [(espelhar ? W - 1 - x : x) * mmPorPx, (H - 1 - y) * mmPorPx]);
+  const px = contornoSubpixel(lab, comp.id, W, H, comp, bordaExata ? campo : null);
+  const mm = px.map(([x, y]) => [(espelhar ? W - 1 - x : x) * kx, (H - 1 - y) * ky]);
   let poly = simplificar(suavizar(mm, suave), tolerancia);
   if (area(poly) < 0) poly = poly.slice().reverse();
   return {
     contour: poly, limiar: T, fundoClaro: claro, componente: comp, metodo,
     pecas: validos.length, tocaBorda: comp.tocaBorda,
-    larguraMm: (comp.x1 - comp.x0 + 1) * mmPorPx, alturaMm: (comp.y1 - comp.y0 + 1) * mmPorPx,
+    larguraMm: (comp.x1 - comp.x0 + 1) * kx, alturaMm: (comp.y1 - comp.y0 + 1) * ky,
     contornoPx: px,
   };
 }
@@ -417,4 +454,48 @@ export function detectarRegua(img) {
   }
   if (!melhor || melhor.forca < 40) return null;
   return { pxPorMm: melhor.per, dpi: melhor.per * 25.4, confianca: melhor.forca, onde: melhor.onde, pos: melhor.pos };
+}
+
+// ---------- calibração do scanner por eixo ----------
+// Cartão de banco/crédito (padrão ISO ID-1, igual no mundo todo): 85,60 × 53,98 mm
+export const CARTAO_ISO = { maior: 85.6, menor: 53.98 };
+
+// Mede um retângulo de medida conhecida (cartão) e devolve mm por pixel em X e em Y.
+// Cada lado é a média dos pontos do trecho reto do meio (os cantos arredondados ficam de fora).
+export function medirCalibracao(img, { maiorMm = CARTAO_ISO.maior, menorMm = CARTAO_ISO.menor, escolher = null } = {}) {
+  const r = lerPeca(img, { mmPorPx: 1, escolher, tolerancia: 0.01, suave: 0 });
+  if (r.tocaBorda) throw new Error('O cartão encosta na borda da imagem. Coloque-o mais para o meio do vidro.');
+  const pts = r.contour;
+  let g = anguloEndireitar(pts);
+  if (Math.abs(g) > 10) throw new Error(`O cartão está torto (${Math.abs(g).toFixed(1)}°). Encoste-o na borda do vidro, reto, deitado ou em pé.`);
+  // refino fino do ângulo (0,002°): a 0,05° de erro o lado já mudaria 0,05 mm
+  const caixa = (a) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const [x, y] of girarPts(pts, a)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return (x1 - x0) * (y1 - y0); };
+  let best = caixa(g);
+  for (let a = g - 0.1; a <= g + 0.1; a += 0.002) { const v = caixa(a); if (v < best) { best = v; g = a; } }
+  const q = girarPts(pts, g);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of q) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const w0 = x1 - x0, h0 = y1 - y0;
+  // lado = média dos pontos perto da borda, só no trecho reto (20% a 80% do comprimento)
+  const lado = (eixo, alvo, lo, hi, comp) => {
+    const v = q.filter((p) => Math.abs(p[eixo] - alvo) < 1.5 && p[1 - eixo] > lo + 0.2 * comp && p[1 - eixo] < hi - 0.2 * comp).map((p) => p[eixo]);
+    return v.length >= 3 ? v.reduce((a, b) => a + b, 0) / v.length : alvo;
+  };
+  const wPx = lado(0, x1, y0, y1, h0) - lado(0, x0, y0, y1, h0);
+  const hPx = lado(1, y1, x0, x1, w0) - lado(1, y0, x0, x1, w0);
+  const deitado = wPx >= hPx;
+  const mmX = deitado ? maiorMm : menorMm, mmY = deitado ? menorMm : maiorMm;
+  const x = mmX / wPx, y = mmY / hPx;
+  // confere se é mesmo o retângulo informado (proporção e cheio)
+  const prop = (wPx / hPx) / (mmX / mmY);
+  if (Math.abs(prop - 1) > 0.03) throw new Error(`O objeto lido não tem a proporção de ${maiorMm} × ${menorMm} mm (diferença de ${((prop - 1) * 100).toFixed(1)}%). Confira as medidas ou toque em cima do cartão.`);
+  const cheio = Math.abs(area(pts)) / (w0 * h0);
+  if (cheio < 0.97) throw new Error('O objeto lido não parece um retângulo (tem recortes ou não separou bem do fundo). Use fundo liso escuro e o verso liso do cartão.');
+  return { x, y, angulo: g, larguraPx: wPx, alturaPx: hPx, deitado, difEixos: (y / x - 1) * 100, contornoPx: r.contornoPx };
+}
+
+// Escala a usar numa imagem nova, a partir do perfil salvo (feito numa resolução, usado em outra)
+export function escalaDoPerfil(perfil, dpi) {
+  if (!perfil || !dpi) return null;
+  return { x: perfil.x * perfil.dpi / dpi, y: perfil.y * perfil.dpi / dpi };
 }

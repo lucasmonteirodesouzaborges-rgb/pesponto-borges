@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { lerDPI, lerPeca, detectarRegua } from '../core/scan.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { lerDPI, lerPeca, detectarRegua, medirCalibracao, escalaDoPerfil, CARTAO_ISO } from '../core/scan.js';
+import { perfilScanner, salvarPerfilScanner, apagarPerfilScanner } from '../store.js';
 import { centerPiece, uid } from '../core/samples.js';
 
 // Tela de leitura de peça escaneada
@@ -16,6 +17,10 @@ export default function Scanner({ onUsar, onFechar }) {
   const [ocupado, setOcupado] = useState(false);
   const [suave, setSuave] = useState(0.3);
   const [reguaAuto, setReguaAuto] = useState(null); // {dpi} | 'buscando' | null
+  const [perfil, setPerfil] = useState(() => perfilScanner()); // calibração do scanner salva
+  const [calib, setCalib] = useState(false);  // painel de calibração aberto
+  const [calMm, setCalMm] = useState({ maior: CARTAO_ISO.maior, menor: CARTAO_ISO.menor });
+  const [calMsg, setCalMsg] = useState(null); // {ok, texto}
   const cv = useRef(null);
   const fileRef = useRef(null);
 
@@ -24,7 +29,13 @@ export default function Scanner({ onUsar, onFechar }) {
   // ordem de confiança: régua marcada à mão > régua lida sozinha (se o arquivo não tem DPI ou discorda) > DPI do arquivo
   const mmPorPxDPI = img?.dpi && !(difAuto !== null && Math.abs(difAuto) > 0.5) ? 25.4 / img.dpi.x : autoOk ? 1 / reguaAuto.pxPorMm : img?.dpi ? 25.4 / img.dpi.x : null;
   const mmPorPxRegua = regua.length === 2 && reguaMm > 0 ? reguaMm / Math.hypot(regua[1][0] - regua[0][0], regua[1][1] - regua[0][1]) : null;
-  const mmPorPx = mmPorPxRegua || mmPorPxDPI;
+  // calibração do scanner (cartão): vale se a imagem tem a resolução gravada e não foi "ajustada à página"
+  const foraDeEscala = difAuto !== null && Math.abs(difAuto) > 0.5;
+  // useMemo: mesmo objeto enquanto nada muda (senão a tela reprocessa sem parar)
+  const mmPorPxPerfil = useMemo(() => (!foraDeEscala ? escalaDoPerfil(perfil, img?.dpi?.x) : null), [foraDeEscala, perfil, img]);
+  const mmPorPx = mmPorPxRegua || mmPorPxPerfil || mmPorPxDPI;
+  const mmX = mmPorPx && (typeof mmPorPx === 'object' ? mmPorPx.x : mmPorPx);
+  const pct = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`;
   const difRegua = mmPorPxRegua && mmPorPxDPI ? ((mmPorPxRegua / mmPorPxDPI) - 1) * 100 : null;
 
   const abrir = async (e) => {
@@ -42,6 +53,8 @@ export default function Scanner({ onUsar, onFechar }) {
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(bmp, 0, 0);
       const data = ctx.getImageData(0, 0, c.width, c.height);
+      // zera de novo junto com a imagem nova: o ajuste calculado para a imagem anterior não pode valer nesta
+      setLimiar(null); setClique(null); setRegua([]); setRes(null);
       setImg({ data, bmp, nome: f.name.replace(/\.[^.]+$/, ''), dpi });
       setReguaAuto('buscando');
       setTimeout(() => { try { setReguaAuto(detectarRegua(data)); } catch { setReguaAuto(null); } }, 50);
@@ -89,9 +102,23 @@ export default function Scanner({ onUsar, onFechar }) {
     else setClique(p);
   };
 
+  const calibrar = () => {
+    setCalMsg(null);
+    if (!img.dpi) { setCalMsg({ ok: false, texto: 'Esta imagem não tem a resolução gravada. No programa do scanner, salve em PNG e escaneie de novo.' }); return; }
+    if (foraDeEscala) { setCalMsg({ ok: false, texto: 'A régua desta imagem não confere com a resolução: o scanner deve estar em "ajustar à página". Desligue isso e escaneie de novo.' }); return; }
+    try {
+      const m = medirCalibracao(img.data, { maiorMm: calMm.maior, menorMm: calMm.menor, escolher: clique });
+      const nominal = 25.4 / img.dpi.x;
+      const p = { dpi: img.dpi.x, x: m.x, y: m.y, data: new Date().toISOString().slice(0, 10), maior: calMm.maior, menor: calMm.menor, erroX: (nominal / m.x - 1) * 100, erroY: (nominal / m.y - 1) * 100 };
+      if (Math.abs(p.erroX) > 3 || Math.abs(p.erroY) > 3) throw new Error(`A diferença ficou grande demais (X ${pct(p.erroX)}, Y ${pct(p.erroY)}). Confira as medidas digitadas e se o scanner não está reduzindo a imagem.`);
+      salvarPerfilScanner(p); setPerfil(p);
+      setCalMsg({ ok: true, texto: `Calibrado. O scanner ${Math.abs(p.erroX) < 0.05 && Math.abs(p.erroY) < 0.05 ? 'já estava certo' : 'estava com'} X ${pct(p.erroX)} e Y ${pct(p.erroY)}${Math.abs(p.erroX) >= 0.05 || Math.abs(p.erroY) >= 0.05 ? ` (em 300 mm: ${(3 * Math.abs(p.erroX)).toFixed(1).replace('.', ',')} mm e ${(3 * Math.abs(p.erroY)).toFixed(1).replace('.', ',')} mm). A partir de agora isso é corrigido sozinho.` : '.'}` });
+    } catch (err) { setCalMsg({ ok: false, texto: err.message }); }
+  };
+
   const usar = () => {
     const c = centerPiece(res.contour);
-    onUsar({ id: uid('p'), nome: img.nome, contour: c.contour, dxfSeams: [], seam: {}, origem: { tipo: 'scan', mmPorPx, dpi: img.dpi?.x || null, face } });
+    onUsar({ id: uid('p'), nome: img.nome, contour: c.contour, dxfSeams: [], seam: {}, origem: { tipo: 'scan', mmPorPx, calibrado: !!mmPorPxPerfil && !mmPorPxRegua, dpi: img.dpi?.x || null, face } });
   };
 
   return (
@@ -108,7 +135,13 @@ export default function Scanner({ onUsar, onFechar }) {
             <li>Ao lado, a pelo menos 2 cm da peça, uma <b>régua</b> ou um quadrado de 100 mm impresso, para conferir a medida.</li>
             <li>Scanner em <b>300 dpi</b>, colorido, sem "ajustar à página" e sem correção automática. Salve em <b>PNG</b> (ou JPG de qualidade máxima).</li>
             <li>Não mande pelo WhatsApp: ele diminui a imagem e apaga a medida. Use cabo, pendrive ou Drive.</li>
+            <li>Coloque a peça <b>no meio do vidro</b>: perto das bordas o scanner distorce um pouco.</li>
+            <li><b>Couro grosso faz sombra</b> na borda e a peça pode sair maior. O mais exato é escanear o <b>molde de papel ou cartão</b>. Se for o couro mesmo, escaneie de novo girando a peça meia volta e compare as duas medidas.</li>
           </ol>
+          <div className={`rounded-md p-2 ${perfil ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`}>
+            {perfil ? <>Scanner calibrado em {perfil.data.split('-').reverse().join('/')} (X {pct(perfil.erroX)}, Y {pct(perfil.erroY)}). A correção é aplicada sozinha.</>
+              : <><b>Recomendado uma vez:</b> calibrar o scanner com um cartão de banco. Todo scanner estica um pouco a imagem num sentido (até 0,3%, quase 1 mm numa peça de 300 mm). Abra a imagem do cartão e use "Calibrar o scanner".</>}
+          </div>
           <button className="btn-p" onClick={() => fileRef.current.click()}>Abrir imagem escaneada</button>
         </div>
       )}
@@ -128,12 +161,27 @@ export default function Scanner({ onUsar, onFechar }) {
               {reguaAuto === 'buscando' && <div className="text-slate-500">Procurando a régua na imagem…</div>}
               {autoOk && <div className={difAuto !== null && Math.abs(difAuto) > 0.5 ? 'text-amber-800' : 'text-green-800'}>Régua lida sozinha: <b>{reguaAuto.dpi.toFixed(1)} dpi</b>{difAuto !== null ? (Math.abs(difAuto) > 0.5 ? ` (diferente do arquivo em ${difAuto.toFixed(1)}%: usando a régua)` : ' (confere com o arquivo)') : ' (usando esta)'}</div>}
               {reguaAuto === null && !img.dpi && <div className="text-amber-800">Não achei a régua sozinho. Marque pela régua (obrigatório).</div>}
-              {mmPorPx && <div className="text-xs text-slate-500">Escala em uso: {(mmPorPx).toFixed(5)} mm por pixel{mmPorPxRegua ? ' (régua marcada à mão)' : ''}</div>}
+              {mmPorPxPerfil && !mmPorPxRegua && <div className="text-green-800">Calibração do scanner aplicada (X {pct(perfil.erroX)}, Y {pct(perfil.erroY)}).</div>}
+              {perfil && !mmPorPxPerfil && img.dpi && foraDeEscala && <div className="text-amber-800">Calibração do scanner não aplicada: esta imagem parece reduzida ("ajustar à página").</div>}
+              {mmPorPx && <div className="text-xs text-slate-500">Escala em uso: {mmX.toFixed(5)}{typeof mmPorPx === 'object' ? ` (X) / ${mmPorPx.y.toFixed(5)} (Y)` : ''} mm por pixel{mmPorPxRegua ? ' (régua marcada à mão)' : ''}</div>}
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <button className={modo === 'regua' ? 'btn-p' : 'btn'} onClick={() => { setModo(modo === 'regua' ? 'peca' : 'regua'); setRegua([]); }}>{modo === 'regua' ? 'Marcando régua…' : 'Conferir pela régua'}</button>
                 {modo === 'regua' && <label>distância <input type="number" className="w-20 rounded border border-slate-300 px-1" value={reguaMm} onChange={(e) => setReguaMm(+e.target.value)} /> mm</label>}
               </div>
               {difRegua !== null && <div className={Math.abs(difRegua) > 0.5 ? 'text-amber-800' : 'text-green-800'}>Régua x resolução: diferença de {difRegua.toFixed(2)}%. {Math.abs(difRegua) > 0.5 ? 'Diferença grande: usando a medida da régua. Confira se o scanner não estava em "ajustar à página".' : 'Medida confirmada.'}</div>}
+            </div>
+            <div className="rounded-md border border-slate-200 p-2">
+              <button className="w-full text-left font-semibold" onClick={() => { setCalib(!calib); setCalMsg(null); }}>{calib ? '▾' : '▸'} Calibrar o scanner (cartão de banco)</button>
+              {calib && <div className="mt-1 space-y-1">
+                <div className="text-xs text-slate-600">Escaneie <b>só o cartão</b>, pelo verso liso, no meio do vidro, sobre o fundo preto e <b>reto com a borda do vidro</b>, na mesma resolução que você usa para as peças. Abra essa imagem aqui e clique em Calibrar. Faça uma vez por scanner (e de novo se trocar a resolução).</div>
+                <div className="flex flex-wrap items-center gap-1 text-xs">Medidas do objeto:
+                  <input type="number" step="0.01" className="w-16 rounded border border-slate-300 px-1" value={calMm.maior} onChange={(e) => setCalMm({ ...calMm, maior: +e.target.value })} /> ×
+                  <input type="number" step="0.01" className="w-16 rounded border border-slate-300 px-1" value={calMm.menor} onChange={(e) => setCalMm({ ...calMm, menor: +e.target.value })} /> mm
+                  <span className="text-slate-500">(cartão de banco: 85,60 × 53,98, igual em todos)</span></div>
+                <button className="btn-p w-full" onClick={calibrar}>Esta imagem é do cartão: calibrar</button>
+                {calMsg && <div className={calMsg.ok ? 'text-green-800' : 'text-red-800'}>{calMsg.texto}</div>}
+                {perfil && <button className="text-xs underline" onClick={() => { if (window.confirm('Apagar a calibração do scanner? As próximas leituras usam só a resolução do arquivo.')) { apagarPerfilScanner(); setPerfil(null); setCalMsg(null); } }}>Apagar calibração</button>}
+              </div>}
             </div>
             <div>
               <div className="font-semibold">2. Qual lado ficou encostado no vidro?</div>

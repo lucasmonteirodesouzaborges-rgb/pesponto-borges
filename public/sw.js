@@ -1,5 +1,5 @@
 // Guarda o app no aparelho para abrir sem internet. Atualiza sozinho quando há versão nova.
-const CACHE = 'pesponto-v16';
+const CACHE = 'pesponto-v17';
 // já na primeira visita: guarda a página e os arquivos que ela usa (assets/...)
 self.addEventListener('install', (e) => {
   self.skipWaiting();

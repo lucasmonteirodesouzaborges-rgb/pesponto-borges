@@ -30,6 +30,12 @@ Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST con
 
 Pesquisa de mercado que embasou a v15: `reports/Softwares de costura programada.md` (notas em `research_notes/`).
 
+## v17 (o que mudou)
+- Scanner mais exato: a borda da peça é achada entre os pixels usando a cor real (com correção do "gama" do scanner). Desvio médio da borda caiu para cerca de 0,005 mm em imagem simulada.
+- Calibração do scanner com cartão de banco (85,60 × 53,98 mm): mede o erro de escala em X e em Y separadamente (scanners comuns erram até 0,3%, quase 1 mm em 300 mm) e corrige sozinho nas próximas leituras. A calibração vai no backup.
+- Orientações na tela: peça no meio do vidro, sombra de couro grosso, preferir escanear o molde.
+- Corrigido: ao abrir uma segunda imagem, o ajuste de "separação do fundo" da imagem anterior às vezes continuava valendo e a peça não era encontrada.
+
 ## v16 (o que mudou)
 - Quadro "Ajustes para fazer no painel" em Exportar e na ficha: trechos para costurar devagar (cantos e curvas fechadas), com número do primeiro e do último ponto de cada costura e a velocidade sugerida; desenho da ficha com esses trechos em vermelho.
 - Limite de área: quanto o programa anda a partir da origem para cada lado (o painel dá E-015 se o limite dele for menor).

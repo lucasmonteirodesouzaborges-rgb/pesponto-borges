@@ -7,7 +7,8 @@ const K_MAQ = 'pesponto:maquina';        // formato antigo (uma máquina só)
 const K_MAQS = 'pesponto:maquinas';      // lista de máquinas
 const K_MAQ_ATIVA = 'pesponto:maquinaAtiva';
 const K_NUMS = 'pesponto:numeros';       // números de programa já exportados
-export const VERSAO_APP = 'v16';
+const K_SCAN = 'pesponto:scanner';       // calibração do scanner (mm por pixel em X e Y)
+export const VERSAO_APP = 'v17';
 export const NOME_PADRAO = 'Novo programa';
 
 const novoId = () => 'pj' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -93,7 +94,7 @@ export function migrar(p) {
 }
 
 export function backupCompleto() {
-  return { app: 'pesponto-borges', versao: VERSAO_APP, data: new Date().toISOString(), maquinas: listarMaquinas(), maquinaAtiva: carregarMaquina().id, atual: ler(K_ATUAL, null), biblioteca: biblioteca(), numeros: numerosUsados() };
+  return { app: 'pesponto-borges', versao: VERSAO_APP, data: new Date().toISOString(), maquinas: listarMaquinas(), maquinaAtiva: carregarMaquina().id, atual: ler(K_ATUAL, null), biblioteca: biblioteca(), numeros: numerosUsados(), scanner: perfilScanner() };
 }
 
 const mesmoConteudo = (a, b) => JSON.stringify({ ...a, salvo: 0, machine: 0 }) === JSON.stringify({ ...b, salvo: 0, machine: 0 });
@@ -144,6 +145,8 @@ export function restaurarBackup(obj) {
   const nums = numerosUsados(); let numeros = 0;
   for (const [k, v] of Object.entries(obj.numeros || {})) if (!nums[k]) { nums[k] = v; numeros++; }
   gravar(K_NUMS, nums);
+  // calibração do scanner: só entra se ainda não houver uma aqui
+  if (obj.scanner && !perfilScanner()) gravar(K_SCAN, obj.scanner);
   return { projetos, copias, iguais, numeros, guardado };
 }
 
@@ -159,3 +162,8 @@ export function baixar(nomeArquivo, conteudo, tipo = 'application/octet-stream')
 export function numerosUsados() { return ler(K_NUMS, {}); }
 export function registrarNumero(num, nome) { const n = numerosUsados(); n[String(num)] = { nome: nome || '', data: new Date().toISOString().slice(0, 10) }; gravar(K_NUMS, n); }
 export function proximoNumero(desde = 101) { const n = numerosUsados(); let k = Math.max(desde, ...Object.keys(n).map(Number).filter((x) => x > 0)) ; while (n[String(k)]) k++; return k; }
+
+// ---- Calibração do scanner: {dpi, x, y (mm por pixel), data, nome} ----
+export function perfilScanner() { return ler(K_SCAN, null); }
+export function salvarPerfilScanner(p) { return gravar(K_SCAN, p); }
+export function apagarPerfilScanner() { try { localStorage.removeItem(K_SCAN); } catch { /* sem acesso */ } }
