@@ -1,7 +1,7 @@
 // Gera o desenho de corte do gabarito (DXF) a partir da mesa: placas, janelas, rasgos, furos e gravações.
 import ClipperLib from 'clipper-lib';
-import { transformPts, bbox, area } from './geom.js';
-import { seamPaths } from './stitches.js';
+import { transformPts, bbox, area, offsetPolygon } from './geom.js';
+import { seamPaths, seamStitches, DEFAULT_SEAM } from './stitches.js';
 import { placedWindow, DEFAULT_MACHINE, placaDaMaquina } from './program.js';
 import { writeDXF } from './dxfExport.js';
 
@@ -18,7 +18,54 @@ export const DEFAULT_OPC = {
   fresa: 3,            // diâmetro da fresa (router), mm
   rasgoAgulha: 3,      // largura do rasgo da base, por onde a agulha passa, mm
   folgaCalcador: 0.5,  // folga de cada lado do calcador no rasgo da tampa, mm
+  compLaser: 0.08,     // laser: metade da largura do feixe; a janela é desenhada menor e a placa maior isso, mm
+  dedo: true,          // meia-lua na borda da janela para tirar a peça com o dedo
+  raioDedo: 6,         // raio da meia-lua, mm
 };
+
+// janela com a compensação do laser (o feixe queima metade da largura para cada lado da linha)
+function compensar(polys, d) {
+  if (!d) return polys;
+  return polys.flatMap((p) => { const r = offsetPolygon(p, d); return r.length ? r : [p]; });
+}
+// meia-lua para o dedo: no ponto da borda da janela mais longe da costura, de preferência do lado da frente
+function meiaLua(janela, costuras, raio, lim = null) {
+  const pts = [];
+  for (let i = 0; i < janela.length; i++) {
+    const a = janela[i], b = janela[(i + 1) % janela.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(1, Math.ceil(L / 1));
+    for (let k = 0; k < n; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  const bb = bbox([janela]);
+  // quinas da janela: onde a borda muda mais de 30° de direção num trecho de ±2 mm (tremor do scanner não conta)
+  const n = pts.length, K = 2;
+  const quinas = pts.filter((v, i) => {
+    const a = pts[(i - K + n) % n], c = pts[(i + K) % n];
+    const u = [v[0] - a[0], v[1] - a[1]], w = [c[0] - v[0], c[1] - v[1]];
+    const cs = (u[0] * w[0] + u[1] * w[1]) / ((Math.hypot(...u) * Math.hypot(...w)) || 1);
+    return cs < Math.cos(Math.PI / 6);
+  });
+  let melhor = null;
+  for (const p of pts) {
+    // a meia-lua não pode comer a borda mínima da placa
+    if (lim && (p[0] - raio < lim.x0 || p[0] + raio > lim.x1 || p[1] - raio < lim.y0 || p[1] + raio > lim.y1)) continue;
+    if (quinas.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < raio + 1.5)) continue;
+    let dc = Infinity;
+    for (const q of costuras) dc = Math.min(dc, Math.hypot(p[0] - q[0], p[1] - q[1]));
+    const frente = 1 - (p[1] - bb.y0) / (bb.h || 1);
+    const nota = Math.min(dc, raio + 4) * 10 + frente * 5; // 1º longe da costura, 2º do lado da frente
+    if (!melhor || nota > melhor.nota) melhor = { p, nota, dc };
+  }
+  return melhor;
+}
+function uniaoCom(janela, circ) {
+  const c = new ClipperLib.Clipper();
+  c.AddPaths([toC(janela), toC(circ)], ClipperLib.PolyType.ptSubject, true);
+  const out = new ClipperLib.Paths();
+  c.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  const r = out.map(fromC).filter((p) => Math.abs(area(p)) > 1);
+  return r.length ? r.reduce((a, b) => (Math.abs(area(b)) > Math.abs(area(a)) ? b : a)) : janela;
+}
 
 function retArred(x0, y0, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -83,17 +130,30 @@ export function gerarGabarito(project, opcoes = {}) {
   const mv = (pts) => pts.map(([x, y]) => [x - pl.x0, y - pl.y0]); // mesa -> placa (canto esquerdo-frente do rebaixo = 0,0)
   const pecas = project.layout.filter((l) => byId[l.pieceId]).map((inst) => {
     const pc = byId[inst.pieceId];
-    return {
-      inst,
-      janela: placedWindow(pc, inst).map(mv),
-      costuras: seamPaths(pc).map((q) => ({ pts: mv(transformPts(q.pts, inst)), closed: q.closed })),
-    };
+    const costuras = seamPaths(pc).map((q) => ({ pts: mv(transformPts(q.pts, inst)), closed: q.closed }));
+    let janela = placedWindow(pc, inst).map(mv);
+    let dedoAviso = null;
+    if (o.dedo && o.camadas === 1 && janela.length) {
+      let pontos = [];
+      try { pontos = seamStitches(pc).flatMap((q) => mv(transformPts(q.stitches, inst))); } catch { /* sem costura */ }
+      const bm = pl.bordaMin;
+      const ml = meiaLua(janela[0], pontos, o.raioDedo, { x0: bm, y0: bm, x1: pl.largura - bm, y1: pl.altura - bm });
+      if (!ml) dedoAviso = `${inst.rotulo}: não coube a meia-lua do dedo sem comer a borda da placa. Afaste a peça da borda na Mesa ou desligue a meia-lua.`;
+      if (ml) {
+        janela = [uniaoCom(janela[0], circulo(ml.p[0], ml.p[1], 2 * o.raioDedo)), ...janela.slice(1)];
+        if (ml.dc < o.raioDedo + 2) dedoAviso = `${inst.rotulo}: a costura passa a ${ml.dc.toFixed(1)} mm da meia-lua do dedo (o calcador pode afundar ali). Apague um trecho de costura perto da borda da frente para a meia-lua ficar longe, ou desligue a meia-lua.`;
+      }
+    }
+    if (o.corte === 'laser') janela = compensar(janela, -(o.compLaser || 0));
+    return { inst, janela, costuras, dedoAviso };
   });
   if (!pecas.length) throw new Error('Não há peças na mesa.');
 
   // placa um pouco menor que o rebaixo (folga por lado) para entrar justa
-  const f = pl.folga || 0;
+  // placa um pouco menor que o rebaixo (folga por lado) para entrar justa; no laser, o feixe come a borda: desenha maior
+  const f = (pl.folga || 0) - (o.corte === 'laser' ? (o.compLaser || 0) : 0);
   const contorno = retArred(f, f, pl.largura - 2 * f, pl.altura - 2 * f, Math.max(0, pl.raioCanto - f));
+  pecas.forEach((p) => { if (p.dedoAviso) avisos.push(p.dedoAviso); });
   const furos = lerFuros(pl.furos).map((f) => circulo(f.x, f.y, f.d));
   const janelas = pecas.flatMap((p) => p.janela);
   const todasCostura = pecas.flatMap((p) => p.costuras);
@@ -106,7 +166,7 @@ export function gerarGabarito(project, opcoes = {}) {
     const dMin = Math.min(...pecas.map((p) => { const pc = byId[p.inst.pieceId]; return pc.seam?.modo === 'dxf' ? Infinity : (pc.seam?.distBorda ?? 1.5); }));
     const raio = (diamCalc || 6) / 2;
     if (dMin < raio) avisos.push(`Placa única: a costura fica a ${dMin} mm da borda e o calcador tem raio de ${raio} mm, então o calcador passa por cima da borda da janela. Use placa com espessura igual ou um pouco MENOR que a do couro, para o calcador não bater nem levantar a peça.`);
-    if (pecas.some((p) => (byId[p.inst.pieceId].seam?.folgaJanela ?? 0.2) > 0.1)) avisos.push('Encaixe na pressão: a folga da janela está acima de 0,1 mm (aba Peças e costura). Para a peça ficar presa só pela pressão, comece com 0 mm e ajuste num corte de prova.');
+    if (pecas.some((p) => (byId[p.inst.pieceId].seam?.folgaJanela ?? 0) > 0.3)) avisos.push('Encaixe na pressão: a janela está mais de 0,3 mm maior que a peça. Confira com a prova de encaixe se a peça não fica solta.');
   }
   if (partes > 1) avisos.push(`A tampa ficou dividida em ${partes} partes: há costura fechando a volta inteira, e o miolo da tampa fica solto. Deixe um trecho sem costura (ponte) em cada peça, ou prenda o miolo com fita/colado na camada de baixo.`);
 
@@ -184,4 +244,40 @@ export function testePosicaoPlaca(machine) {
   });
   cmds.push({ t: 'jump', x: 0, y: 0 }, { t: 'end' });
   return { dxf, cmds, alvos };
+}
+
+// Prova de encaixe: 3 janelas da mesma peça com folgas diferentes, cada uma num quadro, para cortar em
+// papelão/MDF/acrílico e ver qual prende melhor. Gravado em cima de cada uma: a folga dela.
+export function gerarProva(project, pieceId, opcoes = {}, passo = 0.1) {
+  const o = { ...DEFAULT_OPC, ...opcoes };
+  const pc = project.pieces.find((p) => p.id === pieceId);
+  if (!pc) throw new Error('Escolha uma peça.');
+  const inst = project.layout.find((l) => l.pieceId === pieceId) || { x: 0, y: 0, rot: 0, mirror: false };
+  const base = { ...DEFAULT_SEAM, ...pc.seam }.folgaJanela || 0;
+  const folgas = [base - passo, base, base + passo].map((v) => Math.round(v * 100) / 100);
+  const linhas = { CORTE: [], GRAVAR: [] };
+  const textos = [];
+  let x = 0;
+  folgas.forEach((fj) => {
+    const p2 = { ...pc, seam: { ...pc.seam, folgaJanela: fj } };
+    let jan = placedWindow(p2, { ...inst, x: 0, y: 0 });
+    const b0 = bbox(jan);
+    jan = jan.map((q) => q.map(([a, c]) => [a - b0.x0 + x + 12, c - b0.y0 + 12]));
+    if (o.dedo) {
+      let pontos = [];
+      try { pontos = seamStitches(p2).flatMap((q) => transformPts(q.stitches, { ...inst, x: 0, y: 0 }).map(([a, c]) => [a - b0.x0 + x + 12, c - b0.y0 + 12])); } catch { /* */ }
+      const ml = meiaLua(jan[0], pontos, o.raioDedo);
+      if (ml) jan = [uniaoCom(jan[0], circulo(ml.p[0], ml.p[1], 2 * o.raioDedo)), ...jan.slice(1)];
+    }
+    if (o.corte === 'laser') jan = compensar(jan, -(o.compLaser || 0));
+    const w = b0.w + 24, h = b0.h + 30;
+    const c = o.corte === 'laser' ? (o.compLaser || 0) : 0;
+    linhas.CORTE.push({ pts: retArred(x - c, -c, w + 2 * c, h + 2 * c, 3), closed: true });
+    jan.forEach((q) => linhas.CORTE.push({ pts: q, closed: true }));
+    const rot = fj === 0 ? '0' : (fj > 0 ? '+' : '') + String(fj).replace('.', ',');
+    textos.push({ layer: 'GRAVAR', x: x + 4, y: h - 8, h: 5, txt: `FOLGA ${rot}` });
+    x += w + 5;
+  });
+  textos.push({ layer: 'GRAVAR', x: 0, y: -8, h: 3.5, txt: `PROVA ${pc.nome || ''} - ${o.corte}`.trim() });
+  return { dxf: writeDXF({ linhas, textos }), folgas };
 }

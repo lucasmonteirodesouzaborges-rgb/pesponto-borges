@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 // Testes automáticos do núcleo. Rode: npm test
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -10,7 +11,8 @@ import { autoNest } from '../src/core/nest.js';
 import { seamStitches, pontosPerigosos, editarTrechos, remapearTrechos, anelCostura, pontoNoAnel, fracaoNoAnel, arcoCurto } from '../src/core/stitches.js';
 import { length, girarPts, anguloEndireitar, area, bbox } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
-import { gerarGabarito, testePosicaoPlaca } from '../src/core/gabarito.js';
+import { gerarGabarito, testePosicaoPlaca, gerarProva } from '../src/core/gabarito.js';
+import { criarZip } from '../src/core/zip.js';
 import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, indicesTrecho } from '../src/core/editContorno.js';
 import { remapearPorContorno } from '../src/core/stitches.js';
 import { placaDaMaquina, areaUtil } from '../src/core/program.js';
@@ -198,6 +200,31 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   const tr = remapearPorContorno(pc, { ...pc, contour: novo });
   const L1 = length(seamStitches(pc)[0].pts, false), L2 = length(seamStitches({ ...pc, contour: novo, seam: { ...pc.seam, trechos: tr } })[0].pts, false);
   ok(Math.abs(L1 - L2) < 1, `trecho de costura continua do mesmo tamanho depois de editar o contorno (${L1.toFixed(1)} / ${L2.toFixed(1)} mm)`);
+}
+
+// ---- Encaixe: compensação do laser, meia-lua, prova de 3 janelas, pacote ZIP ----
+{
+  const placa = { cadastrada: true, largura: 180, altura: 120, raioCanto: 8, espessura: 2, agulhaX: 90, agulhaY: 60, folga: 0.1, bordaMin: 6, furos: '' };
+  const M = { ...DEFAULT_MACHINE, origemX: 175, origemY: 100, placa };
+  const r = retanguloExemplo(80, 40);
+  const r2 = { ...r, seam: { ...r.seam, trechos: [{ de: 0.55, ate: 0.95 }] } }; // costura só atrás: a meia-lua vai para a frente
+  const proj = { machine: M, nome: 'T', numero: '120', pieces: [r2], layout: [{ id: 'a', pieceId: r2.id, x: 175, y: 100, rot: 0, mirror: false, rotulo: 'A' }] };
+  const janArea = (g) => { const c = parseDxf(g.dxf).contours; const pl = c.reduce((a, b) => (Math.abs(area(b)) > Math.abs(area(a)) ? b : a)); return c.filter((q) => q !== pl).map((q) => Math.abs(area(q))); };
+  const semDedo = janArea(gerarGabarito(proj, { camadas: 1, corte: 'router', dedo: false }))[0];
+  const comDedo = gerarGabarito(proj, { camadas: 1, corte: 'router', dedo: true });
+  const aDedo = janArea(comDedo)[0];
+  ok(Math.abs(semDedo - 3200) < 0.5 && aDedo - semDedo > 40 && aDedo - semDedo < 70, `meia-lua aumenta a janela só na meia-lua (${semDedo.toFixed(1)} -> ${aDedo.toFixed(1)} mm²)`);
+  ok(!comDedo.avisos.some((a) => a.includes('meia-lua')), 'meia-lua longe da costura: sem aviso');
+  const laser = janArea(gerarGabarito(proj, { camadas: 1, corte: 'laser', dedo: false, compLaser: 0.08 }))[0];
+  const esperado = (80 - 0.16) * (40 - 0.16);
+  ok(Math.abs(laser - esperado) < 0.3, `laser: janela desenhada 0,08 mm menor de cada lado (${laser.toFixed(2)} ≈ ${esperado.toFixed(2)} mm²)`);
+  const pv = gerarProva(proj, r2.id, { corte: 'router', dedo: false }, 0.1);
+  const cs = parseDxf(pv.dxf).contours.map((q) => bbox([q])).filter((b) => b.w < 90).map((b) => +b.w.toFixed(2)).sort((a, b) => a - b);
+  ok(pv.folgas.join() === '-0.1,0,0.1' && cs.join() === '79.8,80,80.2', `prova: 3 janelas com folga -0,1 / 0 / +0,1 (larguras ${cs.join(' / ')} mm)`);
+  const z = criarZip([{ nome: 'dh_pat/120.DST', dados: new Uint8Array([1, 2, 3]) }, { nome: '120_gabarito.dxf', dados: 'TESTE' }]);
+  fs.writeFileSync('/tmp/teste_pacote.zip', Buffer.from(z));
+  const out = execSync('python3 -c "import zipfile;z=zipfile.ZipFile(\'/tmp/teste_pacote.zip\');print(z.testzip(), sorted(z.namelist()))"').toString().trim();
+  ok(out === "None ['120_gabarito.dxf', 'dh_pat/120.DST']", 'pacote ZIP válido com a pasta dh_pat: ' + out);
 }
 
 testarScanner(ok);

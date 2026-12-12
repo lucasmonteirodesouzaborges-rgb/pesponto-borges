@@ -3,9 +3,11 @@ import { writeDST } from '../core/dst.js';
 import { transformPts, bbox } from '../core/geom.js';
 import { placedWindow } from '../core/program.js';
 import { seamPaths } from '../core/stitches.js';
-import { baixar } from '../store.js';
-import { gerarGabarito, DEFAULT_OPC } from '../core/gabarito.js';
-import { Sel, Num } from './Campo.jsx';
+import { baixar, numerosUsados, registrarNumero, proximoNumero } from '../store.js';
+import { gerarGabarito, gerarProva, DEFAULT_OPC } from '../core/gabarito.js';
+import { DEFAULT_SEAM } from '../core/stitches.js';
+import { criarZip } from '../core/zip.js';
+import { Sel, Num, Check } from './Campo.jsx';
 
 const nomeSeguro = (s) => (s || 'programa').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 _.-]/g, '').trim().replace(/\s+/g, '_') || 'programa';
 
@@ -22,13 +24,42 @@ export default function Exportar({ proj, setProj, programa }) {
     return { inst, janela: placedWindow(pc, inst), costuras: seamPaths(pc).map((q) => ({ pts: transformPts(q.pts, inst), closed: q.closed })), contorno: transformPts(pc.contour, inst) };
   }), [proj]);
 
-  const baixarDST = () => {
-    const nome = String(proj.numero || '101').replace(/\D/g, '').slice(0, 8) || '101';
-    const r = writeDST(programa.cmds, { nome: nome, corte: m.corte, inverterX: m.inverterX, inverterY: m.inverterY, escalaX: m.escalaX, escalaY: m.escalaY });
-    baixar(`${nome}.DST`, r.bytes);
-  };
+  const num = String(proj.numero || '').replace(/\D/g, '').slice(0, 8) || '101';
+  const usado = numerosUsados()[num];
+  const conflito = usado && usado.nome && usado.nome !== (proj.nome || '') ? usado : null;
+  const dst = () => writeDST(programa.cmds, { nome: num, corte: m.corte, inverterX: m.inverterX, inverterY: m.inverterY, escalaX: m.escalaX, escalaY: m.escalaY }).bytes;
+  const baixarDST = () => { baixar(`${num}.DST`, dst()); registrarNumero(num, proj.nome); };
+  const nomeDxf = `${num}_${nomeSeguro(proj.nome)}_gabarito_${opc.corte}.dxf`;
+  const baixarDXF = () => { if (gab.dxf) baixar(nomeDxf, gab.dxf, 'application/dxf'); };
 
-  const baixarDXF = () => { if (gab.dxf) baixar(`${nomeSeguro(proj.nome)}_gabarito_${opc.corte}.dxf`, gab.dxf, 'application/dxf'); };
+  // ---- ajuste do encaixe (janela apertada ou folgada) ----
+  const pecasMesa = proj.pieces.filter((p) => proj.layout.some((l) => l.pieceId === p.id));
+  const [pecaProva, setPecaProva] = React.useState(pecasMesa[0]?.id || proj.pieces[0]?.id || '');
+  const [passoProva, setPassoProva] = React.useState(0.1);
+  const [erroProva, setErroProva] = React.useState('');
+  const folgaDe = (p) => ({ ...DEFAULT_SEAM, ...p.seam }.folgaJanela || 0);
+  const folgas = [...new Set(pecasMesa.map((p) => folgaDe(p).toFixed(2)))];
+  const fmt = (v) => (v > 0 ? '+' : '') + Number(v).toFixed(2).replace('.', ',');
+  const mudarFolga = (d, abs = null) => setProj({ ...proj, pieces: proj.pieces.map((p) => (pecasMesa.includes(p) || p.id === pecaProva
+    ? { ...p, seam: { ...p.seam, folgaJanela: Math.round(((abs ?? folgaDe(p)) + d) * 100) / 100 } } : p)) });
+  const baixarProva = () => {
+    try {
+      const pv = gerarProva(proj, pecaProva, opc, passoProva);
+      const pc = proj.pieces.find((p) => p.id === pecaProva);
+      baixar(`PROVA_${nomeSeguro(pc?.nome)}_${opc.corte}.dxf`, pv.dxf, 'application/dxf');
+    } catch (e) { setErroProva(e.message); }
+  };
+  const folgaProva = folgaDe(proj.pieces.find((p) => p.id === pecaProva) || {});
+
+  // ---- pacote: tudo de uma vez, já na pasta dh_pat ----
+  const baixarPacote = () => {
+    const arqs = [{ nome: `dh_pat/${num}.DST`, dados: dst() }];
+    if (gab.dxf) arqs.push({ nome: nomeDxf, dados: gab.dxf });
+    try { if (pecaProva) arqs.push({ nome: `PROVA_${num}_${opc.corte}.dxf`, dados: gerarProva(proj, pecaProva, opc, passoProva).dxf }); } catch { /* sem peça */ }
+    arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
+    baixar(`${num}_${nomeSeguro(proj.nome)}.zip`, criarZip(arqs), 'application/zip');
+    registrarNumero(num, proj.nome);
+  };
 
   // folha 1:1 para imprimir em tamanho real e conferir peça/gabarito
   const baixarFolha = () => {
@@ -55,7 +86,9 @@ export default function Exportar({ proj, setProj, programa }) {
         <div className="font-semibold">Programa para a máquina</div>
         <label className="campo block text-sm"><span className="font-semibold">Número do programa</span>
           <input inputMode="numeric" value={proj.numero} onChange={(e) => setProj({ ...proj, numero: e.target.value.replace(/\D/g, '').slice(0, 8) })} />
-          <span className="text-xs text-slate-500">Vira o nome do arquivo (ex.: 101.DST). Use uma faixa por cliente para não gravar por cima de outro programa no painel.</span></label>
+          <span className="text-xs text-slate-500">Vira o nome do arquivo (ex.: 101.DST). O programa anota cada número que você exporta.</span></label>
+        {conflito && <div className="rounded-md bg-red-50 p-2 text-sm text-red-800">⚠ O número {num} já foi usado no projeto "{conflito.nome}" ({conflito.data}). Se gravar com o mesmo número, o painel substitui o programa antigo.
+          <button className="btn ml-2" onClick={() => setProj({ ...proj, numero: String(proximoNumero()) })}>Usar o próximo livre ({proximoNumero()})</button></div>}
         <ul className="text-sm text-slate-700">
           <li>{programa.stats?.pecas || 0} peça(s), {programa.stats?.costuras || 0} costura(s), {programa.stats?.pontos || 0} pontos, {programa.stats?.cortes || 0} cortes</li>
           <li>Maior ponto: {(programa.stats?.maiorPonto || 0).toFixed(2)} mm · menor ponto: {(programa.stats?.menorPonto || 0).toFixed(2)} mm</li>
@@ -64,7 +97,8 @@ export default function Exportar({ proj, setProj, programa }) {
         </ul>
         {!m.calibrada && <div className="rounded-md bg-amber-100 p-2 text-sm text-amber-900">⚠ A máquina "{m.nome}" ainda não foi calibrada. O programa pode sair espelhado, sem corte de linha ou deslocado. Faça o assistente na aba Máquina antes de costurar de verdade.</div>}
         {programa.avisos?.length > 0 && <ul className="rounded-md bg-red-50 p-2 text-sm text-red-800">{programa.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
-        <button className="btn-p w-full" disabled={!pronto} onClick={baixarDST} style={{ opacity: pronto ? 1 : 0.5 }}>Baixar programa {proj.numero}.DST</button>
+        <button className="btn-p w-full" disabled={!pronto} onClick={baixarPacote} style={{ opacity: pronto ? 1 : 0.5 }}>Baixar TUDO ({num}.zip): programa na pasta dh_pat + gabarito + prova</button>
+        <button className="btn w-full" disabled={!pronto} onClick={baixarDST} style={{ opacity: pronto ? 1 : 0.5 }}>Só o programa {num}.DST</button>
         {!pronto && <div className="text-sm text-red-700">Resolva os avisos (peças fora da área ou encostadas) antes de exportar.</div>}
       </div>
       <div className="card space-y-3">
@@ -73,6 +107,8 @@ export default function Exportar({ proj, setProj, programa }) {
           <Sel rotulo="Material" valor={opc.material} onChange={(v) => setO({ material: v })} opcoes={[['acrilico', 'Acrílico'], ['policarbonato', 'Policarbonato']]} desc="Policarbonato: só router." />
           <Sel rotulo="Onde vai cortar" valor={opc.corte} onChange={(v) => setO({ corte: v })} opcoes={[['router', 'Router (fresa)'], ['laser', 'Laser']]} />
           <Sel rotulo="Montagem" valor={String(opc.camadas)} onChange={(v) => setO({ camadas: +v })} opcoes={[['1', '1 placa: só a janela da peça (encaixe na pressão)'], ['3', '3 placas: base + encaixe + tampa'], ['2', '2 placas: base com rebaixo + tampa (router)']]} desc={opc.camadas === 1 ? 'A peça entra justa na janela e fica presa pela pressão. Espessura da placa: igual ou um pouco menor que a do couro.' : 'O rebaixo é fresado na profundidade do couro.'} />
+          {opc.corte === 'laser' && <Num rotulo="Compensação do laser (meio feixe)" unid="mm" valor={opc.compLaser} onChange={(v) => setO({ compLaser: v })} step={0.01} min={0} desc="O laser queima metade do feixe para cada lado da linha. O programa desenha a janela menor e a placa maior essa medida. Laser CO2 em acrílico: 0,05 a 0,10. Se no SEU programa do laser já tem compensação (kerf), deixe 0." />}
+          {opc.camadas === 1 && <Check rotulo="Meia-lua para o dedo" valor={opc.dedo} onChange={(v) => setO({ dedo: v })} desc="Recorte de meio círculo na borda da janela para tirar a peça. Vai sozinho para onde não tem costura e longe das quinas." />}
           {opc.corte === 'router' && <Num rotulo="Diâmetro da fresa" unid="mm" valor={opc.fresa} onChange={(v) => setO({ fresa: v })} step={0.5} desc="Os cantos internos saem com o raio da fresa." />}
           {opc.camadas !== 1 && <Num rotulo="Rasgo da agulha (base)" unid="mm" valor={opc.rasgoAgulha} onChange={(v) => setO({ rasgoAgulha: v })} step={0.5} desc="Largura do rasgo por onde a agulha atravessa a base." />}
           {opc.camadas !== 1 && <Num rotulo="Folga do calcador (tampa)" unid="mm" valor={opc.folgaCalcador} onChange={(v) => setO({ folgaCalcador: v })} step={0.1} desc="Sobra de cada lado do calcador no rasgo da tampa." />}
@@ -82,14 +118,40 @@ export default function Exportar({ proj, setProj, programa }) {
         )}
         {gab.avisos?.length > 0 && <ul className="space-y-1 rounded-md bg-amber-50 p-2 text-sm text-amber-900">{gab.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" onClick={baixarDXF} disabled={!gab.dxf} style={{ opacity: gab.dxf ? 1 : 0.5 }}>Baixar DXF do gabarito</button>
-        <p className="text-xs text-slate-500">Camadas do arquivo: CORTE (cortar atravessando), REBAIXO (fresar na profundidade do couro), GRAVAR (textos e cruz da origem, só marcar) e REFERENCIA (não cortar). As placas vêm lado a lado. Laser: ajuste a compensação do feixe (kerf) no programa do laser.</p>
+        <p className="text-xs text-slate-500">Camadas do arquivo: CORTE (cortar atravessando), REBAIXO (fresar na profundidade do couro), GRAVAR (textos e cruz da origem, só marcar) e REFERENCIA (não cortar). Router: no programa da router, mande cortar POR DENTRO da linha nas janelas e POR FORA no contorno da placa.</p>
         <button className="btn w-full" onClick={baixarFolha} disabled={!geom.length}>Baixar folha 1:1 para imprimir</button>
         <p className="text-xs text-slate-500">Imprima em tamanho real e meça a régua de 100 mm. Coloque a peça e o gabarito cortado em cima para conferir antes da máquina.</p>
+      </div>
+      <div className="card space-y-3 lg:col-span-2">
+        <div className="font-semibold">Ajuste do encaixe (janela apertada ou folgada)</div>
+        <div className="text-sm">Folga atual da janela: <b>{folgas.length ? folgas.map((f) => fmt(+f)).join(' / ') : fmt(folgaProva)} mm</b> <span className="text-slate-500">(0 = janela do tamanho exato da peça; + = maior; − = menor)</span></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn" onClick={() => mudarFolga(passoProva)}>Ficou APERTADO: abrir {String(passoProva).replace('.', ',')} mm</button>
+          <button className="btn" onClick={() => mudarFolga(-passoProva)}>Ficou FOLGADO: fechar {String(passoProva).replace('.', ',')} mm</button>
+          <span className="text-sm">passo:</span>{[0.05, 0.1, 0.2].map((v) => <button key={v} className={passoProva === v ? 'btn-p' : 'btn'} onClick={() => setPassoProva(v)}>{String(v).replace('.', ',')}</button>)}
+        </div>
+        <div className="rounded-md bg-slate-50 p-2 text-sm">
+          <div className="font-semibold">Prova rápida: 3 janelas de uma vez</div>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <select className="rounded-md border px-2 py-1.5" value={pecaProva} onChange={(e) => setPecaProva(e.target.value)}>{proj.pieces.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select>
+            <button className="btn-p" onClick={baixarProva} disabled={!pecaProva}>Baixar prova ({fmt(folgaProva - passoProva)} / {fmt(folgaProva)} / {fmt(folgaProva + passoProva)} mm)</button>
+          </div>
+          {erroProva && <div className="mt-1 text-red-700">{erroProva}</div>}
+          <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-slate-700">
+            <li>Corte a prova no MESMO material e na MESMA máquina do gabarito (o laser e a router cortam diferente).</li>
+            <li>Encaixe a peça de couro nas 3 janelas. A certa é a que segura firme sem empenar o couro e sem precisar forçar.</li>
+            <li>Toque na folga escolhida:
+              {[-1, 0, 1].map((k) => { const v = Math.round((folgaProva + k * passoProva) * 100) / 100; return <button key={k} className="btn ml-1" onClick={() => mudarFolga(0, v)}>{fmt(v)}</button>; })}
+            </li>
+            <li>Se a melhor foi uma das pontas (a mais apertada ou a mais folgada), baixe uma prova nova: ela já sai centrada na folga escolhida.</li>
+          </ol>
+          <div className="mt-1 text-xs text-slate-500">Apertado só num ponto (ex.: na tira)? Em Peças e costura, use "Mover trecho" naquele pedaço do contorno e afaste 0,1 mm. A folga daqui vale para a volta toda.</div>
+        </div>
       </div>
       <div className="card lg:col-span-2">
         <div className="mb-1 font-semibold">Antes de costurar (sempre)</div>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
-          <li>Copie o .DST para o pendrive (painel Dahao: dentro da pasta <b>dh_pat</b>, se não aparecer na raiz) e carregue no painel; aceite a conversão para NSP.</li>
+          <li>Descompacte o ZIP e copie a pasta <b>dh_pat</b> para a raiz do pendrive. Carregue o programa no painel com o carro na origem e aceite a conversão para NSP.</li>
           <li>Se o painel acusar "fora da área" (E-015 ou M-016), confira os limites de costura nos parâmetros 460 e 461 do painel.</li>
           <li>Confira no painel se o desenho e as medidas batem com a tela daqui.</li>
           <li>Monte o gabarito e leve a agulha até a cruz da origem pelo painel. Se não coincidir, corrija a origem no painel.</li>

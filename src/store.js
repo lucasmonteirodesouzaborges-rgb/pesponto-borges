@@ -6,10 +6,10 @@ const K_LISTA = 'pesponto:biblioteca';
 const K_MAQ = 'pesponto:maquina';        // formato antigo (uma máquina só)
 const K_MAQS = 'pesponto:maquinas';      // lista de máquinas
 const K_MAQ_ATIVA = 'pesponto:maquinaAtiva';
-export const VERSAO_APP = 'v13';
+export const VERSAO_APP = 'v14';
 
 export function novoProjeto(nome = 'Novo programa') {
-  return { formato: 1, nome, numero: '101', criado: new Date().toISOString(), pieces: [], layout: [], machine: carregarMaquina() };
+  return { formato: 1, nome, numero: String(proximoNumero()), criado: new Date().toISOString(), pieces: [], layout: [], machine: carregarMaquina() };
 }
 
 const ler = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -93,3 +93,9 @@ export function baixar(nomeArquivo, conteudo, tipo = 'application/octet-stream')
   a.href = url; a.download = nomeArquivo; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+// ---- Números de programa já usados (para não gravar por cima de outro programa no painel) ----
+const K_NUMS = 'pesponto:numeros';
+export function numerosUsados() { return ler(K_NUMS, {}); }
+export function registrarNumero(num, nome) { const n = numerosUsados(); n[String(num)] = { nome: nome || '', data: new Date().toISOString().slice(0, 10) }; gravar(K_NUMS, n); }
+export function proximoNumero(desde = 101) { const n = numerosUsados(); let k = Math.max(desde, ...Object.keys(n).map(Number).filter((x) => x > 0)) ; while (n[String(k)]) k++; return k; }

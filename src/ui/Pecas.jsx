@@ -201,6 +201,22 @@ export default function Pecas({ proj, setProj, irPara }) {
     const nf = novo.furos.length;
     updPeca({ contour: c.contour, furos: c.extra.slice(0, nf).map((q) => q.pts), dxfSeams: c.extra.slice(nf) });
   };
+  // um clique: endireita, limpa os piques e centraliza (um Desfazer volta tudo)
+  const prepararPeca = () => {
+    guardar();
+    // scanner torto dá ângulo pequeno; ângulo grande quer dizer que a peça não tem "lado reto" (não gira sozinho)
+    const a0 = anguloEndireitar(peca.contour);
+    const a = Math.abs(a0) <= 8 ? a0 : 0;
+    const g = (pts) => (a ? girarPts(pts, a) : pts);
+    const r = limparPiques(g(peca.contour), optPique);
+    const furos = (peca.furos || []).map(g), dxfSeams = (peca.dxfSeams || []).map((q) => ({ ...q, pts: g(q.pts) }));
+    const c = centerPiece(r.poly, [...furos.map((p) => ({ pts: p })), ...dxfSeams]);
+    const nf = furos.length;
+    let trechos = s.trechos;
+    try { trechos = remapearPorContorno({ ...peca, contour: centerPiece(g(peca.contour), []).contour }, { ...peca, contour: c.contour }); } catch { /* mantém */ }
+    updPeca({ contour: c.contour, contourOriginal: peca.contourOriginal || peca.contour, furos: c.extra.slice(0, nf).map((q) => q.pts), dxfSeams: c.extra.slice(nf), seam: { ...DEFAULT_SEAM, ...peca.seam, trechos } });
+    setMsg({ ok: true, t: `Peça preparada: ${a ? `girada ${a.toFixed(1)}°` : (a0 ? 'não girei (a peça não tem um lado reto claro; se estiver torta, use "Por 2 pontos de uma borda reta")' : 'já estava reta')}, ${r.n} pique(s) removido(s). Confira com o zoom e apague os trechos que não costuram. Não gostou? "Desfazer".` });
+  };
   const toque = (p) => {
     if (!alinhar) return;
     const pts = [...alinhar, p];
@@ -323,6 +339,7 @@ export default function Pecas({ proj, setProj, irPara }) {
               {perigo.length > 0 && <div className="mt-2 rounded border border-orange-300 bg-orange-50 p-2 text-sm text-orange-900">
                 <b>Agulha pode bater no gabarito:</b> {perigo.length} ponto(s) {Math.min(...perigo.map((q) => q.d)) < 0 ? 'FORA da peça' : `a menos de ${folgaAg} mm da borda`} (círculos laranja). O DST fica bloqueado até corrigir. Como resolver: aumente a "Distância da borda", diminua os pontos ou o comprimento do arremate, ou apague a costura nesse ponto.
               </div>}
+              {s.modo !== 'dxf' && <button className="btn-p mt-2 w-full" onClick={prepararPeca}>⚡ Preparar peça (endireitar + limpar piques)</button>}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-semibold">Endireitar:</span>
                 <button className="btn" onClick={() => { const a = anguloEndireitar(peca.contour); girarPeca(a); setMsg({ ok: true, t: `Endireitada automaticamente: girada ${a.toFixed(2)}°.` }); }}>Automático</button>
@@ -394,8 +411,8 @@ export default function Pecas({ proj, setProj, irPara }) {
                 {s.arremate?.tipo !== 'sobreposicao' && <Num rotulo="Comprimento do ponto de arremate" unid="mm" valor={s.arremate?.passo} onChange={(v) => updSeam({ arremate: { ...s.arremate, passo: v } })} step={0.1} min={0.5}
                   desc="Tamanho de cada ponto do reforço. Muito curto (abaixo de 1 mm) pode picotar o couro." />}
               </>}
-              <Num rotulo="Folga da janela do gabarito" unid="mm" valor={s.folgaJanela} onChange={(v) => updSeam({ folgaJanela: v })} step={0.05} min={0}
-                desc="Quanto a janela do gabarito fica maior que a peça. Encaixe na pressão: 0 mm (ou até -0,1 para apertar mais). Encaixe solto com tampa: 0,2 mm. Confirme sempre num corte de prova." />
+              <Num rotulo="Folga da janela do gabarito" unid="mm" valor={s.folgaJanela} onChange={(v) => updSeam({ folgaJanela: v })} step={0.05} min={-1}
+                desc="Quanto a janela fica maior (+) ou menor (−) que a peça. Encaixe na pressão: comece em 0. O jeito fácil de acertar é a prova de 3 janelas na aba Exportar." />
             </div>
             {s.modo !== 'dxf' && (
               <div className="card space-y-2">

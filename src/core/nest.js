@@ -12,7 +12,9 @@ function windowOf(piece) {
 // tenta colocar uma lista de {piece, mirror, rotulo}; devolve posições e as que não couberam
 export function autoNest(items, machine, step = 2) {
   const m = { ...DEFAULT_MACHINE, ...machine };
-  const lim = areaUtil(m);
+  // 1 mm de sobra: dá para ajustar a folga da janela depois sem a peça sair da área
+  const a0 = areaUtil(m);
+  const lim = { x0: a0.x0 + 1, y0: a0.y0 + 1, x1: a0.x1 - 1, y1: a0.y1 - 1 };
   const placed = []; // {poly(expandido), bb}
   const out = [], sobra = [];
   for (const it of items) {
