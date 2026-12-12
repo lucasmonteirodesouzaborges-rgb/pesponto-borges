@@ -89,8 +89,46 @@ export function rotateStart(poly, frac) {
   return poly.slice();
 }
 
+// Ponto em distância "d" ao longo de um caminho aberto (com as distâncias acumuladas "cum")
+function noCaminho(piece, cum, d) {
+  d = Math.max(0, Math.min(cum[cum.length - 1], d));
+  let j = 1; while (j < cum.length - 1 && cum[j] < d) j++;
+  const seg = cum[j] - cum[j - 1] || 1, t = (d - cum[j - 1]) / seg, a = piece[j - 1], b = piece[j];
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+// Distâncias (ao longo do trecho) onde cair a agulha. Com curvaTol > 0, o ponto encurta nas curvas fechadas para o
+// fio não "cortar caminho" mais que curvaTol mm por dentro da curva (flecha = ponto² / (8 × raio)).
+function divisoes(piece, L, step, curvaTol, minStep) {
+  const nReta = Math.max(1, Math.ceil(L / step - 0.02));
+  if (!curvaTol || L < step * 1.5) return Array.from({ length: nReta - 1 }, (_, k) => (L * (k + 1)) / nReta);
+  const cum = [0]; for (let j = 1; j < piece.length; j++) cum.push(cum[j - 1] + dist(piece[j - 1], piece[j]));
+  // amostra a cada ~0,25 mm: raio local pela curva que passa em 3 pontos a ±w
+  const M = Math.max(4, Math.ceil(L / 0.25)), w = Math.min(step / 2, 1.5);
+  const us = [0]; let antes = null;
+  for (let k = 0; k <= M; k++) {
+    const d = (L * k) / M;
+    const a = noCaminho(piece, cum, d - w), b = noCaminho(piece, cum, d), c = noCaminho(piece, cum, d + w);
+    const A = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+    const R = A > 1e-9 ? (dist(a, b) * dist(b, c) * dist(c, a)) / (4 * A) : Infinity;
+    const l = Math.max(minStep, Math.min(step, Math.sqrt(8 * R * curvaTol)));
+    if (k) us.push(us[k - 1] + (L / M) * 0.5 * (1 / antes + 1 / l));
+    antes = l;
+  }
+  const U = us[M], n = Math.max(nReta, Math.ceil(U - 0.02));
+  if (n === nReta) return Array.from({ length: n - 1 }, (_, k) => (L * (k + 1)) / n);
+  const out = []; let k = 1;
+  for (let q = 1; q < n; q++) {
+    const alvo = (U * q) / n;
+    while (k < M && us[k] < alvo) k++;
+    const t = (alvo - us[k - 1]) / ((us[k] - us[k - 1]) || 1);
+    out.push((L * (k - 1 + t)) / M);
+  }
+  return out;
+}
+
 // Divide um caminho em pontos com passo ~step, mantendo cantos (mudança de direção > cornerDeg) como pontos.
-export function resample(path, step, closed, cornerDeg = 25) {
+// curvaTol (mm): se > 0, encurta o ponto nas curvas fechadas (nunca abaixo de minStep).
+export function resample(path, step, closed, cornerDeg = 25, curvaTol = 0, minStep = 1.5) {
   const pts = closed ? path.concat([path[0]]) : path.slice();
   // identifica cantos
   const isCorner = pts.map((p, i) => {
@@ -116,13 +154,13 @@ export function resample(path, step, closed, cornerDeg = 25) {
     if (!isCorner[i]) continue;
     const piece = pts.slice(segStart, i + 1);
     const L = length(piece, false);
-    const n = Math.max(1, Math.ceil(L / step - 0.02));
+    const alvos = divisoes(piece, L, step, curvaTol, Math.min(minStep, step));
     // amostra ao longo do trecho
-    let k = 1, acc = 0;
-    for (let j = 1; j < piece.length && k < n; j++) {
+    let k = 0, acc = 0;
+    for (let j = 1; j < piece.length && k < alvos.length; j++) {
       const a = piece[j - 1], b = piece[j], seg = dist(a, b);
-      while (k < n && acc + seg >= (L * k) / n) {
-        const t = ((L * k) / n - acc) / seg;
+      while (k < alvos.length && acc + seg >= alvos[k]) {
+        const t = seg ? (alvos[k] - acc) / seg : 0;
         out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
         k++;
       }

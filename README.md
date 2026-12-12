@@ -18,3 +18,14 @@ npm run build    # gera a pasta dist/ (site estático)
 A branch `publicado` contém só o site pronto (conteúdo de `dist/` + `server.js`), para a Hostinger publicar direto. Para atualizar: `scripts/publicar.sh ../pub` (roda os testes, gera o site, mostra o que vai subir e pede confirmação). A versão vem só de `VERSAO_APP` em `src/store.js`.
 
 Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST conferido contra o pyembroidery (MIT).
+
+## v15 (o que mudou)
+- Biblioteca não perde projeto com nome repetido (pergunta: cópia ou substituir; projeto novo precisa de nome).
+- Restaurar backup nunca perde o projeto aberto; versão diferente do mesmo projeto entra como cópia; backup leva os números de programa já usados.
+- DXF: lê peça agrupada em bloco, arco de desenho espelhado, avisa unidade errada com botão para corrigir a escala; textos do gabarito sem acento.
+- Costura: ponto encurta sozinho nas curvas fechadas (mínimo 1,5 mm), como nos programas de mercado.
+- Gabarito de 2/3 placas: rasgo passa 3 mm da costura, rasgos muito perto viram um só, camada LIXA, camadas CORTE_DENTRO e CORTE_FORA (contorno por último).
+- Ficha do programa para imprimir (também vai no ZIP).
+- Teste de posição com descida real da agulha; abre sem internet já na 1ª visita; publicação com confirmação.
+
+Pesquisa de mercado que embasou a v15: `reports/Softwares de costura programada.md` (notas em `research_notes/`).

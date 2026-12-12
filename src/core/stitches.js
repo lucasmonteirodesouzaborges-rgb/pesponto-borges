@@ -12,6 +12,8 @@ export const DEFAULT_SEAM = {
   sentido: 'horario',
   arremate: { tipo: 'vaivem', pontos: 3, passo: 1.5 },
   folgaJanela: 0,        // mm de folga da janela do gabarito sobre o contorno (0 = encaixe na pressão)
+  curvaTol: 0.2,         // ponto menor nas curvas: o fio pode "cortar caminho" no máximo isto por dentro da curva (0 = ponto sempre igual), mm
+  pontoMinCurva: 1.5,    // nas curvas, o ponto não fica menor que isto, mm
 };
 
 // pontos ao longo de um caminho em distâncias dadas
@@ -46,7 +48,7 @@ export function stitchPath(path, closed, s) {
   const p = closed ? path.concat([path[0]]) : path;
   const L = length(p, false);
   if (L < 0.5) return [];
-  let base = limparCurtos(resample(path, s.ponto, closed), Math.min(1.0, s.ponto * 0.5));
+  let base = limparCurtos(resample(path, s.ponto, closed, 25, s.curvaTol || 0, s.pontoMinCurva || 1.5), Math.min(1.0, s.ponto * 0.5));
   const a = s.arremate || { tipo: 'nenhum' };
   const n = Math.max(0, Math.round(a.pontos || 0));
   const st = Math.max(0.3, a.passo || 1);

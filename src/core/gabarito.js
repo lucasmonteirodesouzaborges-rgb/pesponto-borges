@@ -21,6 +21,10 @@ export const DEFAULT_OPC = {
   compLaser: 0.08,     // laser: metade da largura do feixe; a janela é desenhada menor e a placa maior isso, mm
   dedo: true,          // meia-lua na borda da janela para tirar a peça com o dedo
   raioDedo: 6,         // raio da meia-lua, mm
+  prolongaRasgo: 3,    // o rasgo passa do começo e do fim da costura esta medida (o calcador precisa de espaço), mm
+  entreRasgos: 3,      // material mínimo entre dois rasgos; mais perto que isso, viram um rasgo só, mm
+  lixa: true,          // desenha (camada LIXA) onde colar as tiras de lixa dos dois lados do rasgo
+  larguraLixa: 4,      // largura da tira de lixa, mm
 };
 
 // janela com a compensação do laser (o feixe queima metade da largura para cada lado da linha)
@@ -80,12 +84,40 @@ function circulo(cx, cy, d) {
   return Array.from({ length: 36 }, (_, k) => { const a = (k / 36) * 2 * Math.PI; return [cx + (d / 2) * Math.cos(a), cy + (d / 2) * Math.sin(a)]; });
 }
 
+// costura aberta: estica as pontas em linha reta (o rasgo passa do começo e do fim)
+function prolongar(pts, d) {
+  if (!d || pts.length < 2) return pts;
+  const ext = (a, b) => { const L = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + ((a[0] - b[0]) / L) * d, a[1] + ((a[1] - b[1]) / L) * d]; };
+  // direção tirada a ~1 mm da ponta (ignora pontinho do arremate)
+  const viz = (arr) => arr.find((q) => Math.hypot(q[0] - arr[0][0], q[1] - arr[0][1]) > 1) || arr[1];
+  const r = pts.slice().reverse();
+  return [ext(pts[0], viz(pts)), ...pts, ext(r[0], viz(r))];
+}
 // faixa de largura "larg" em volta de um caminho (rasgo)
-function faixa(paths, larg) {
+function faixa(paths, larg, prolonga = 0) {
   const co = new ClipperLib.ClipperOffset(2, 0.02 * S);
-  for (const p of paths) co.AddPath(toC(p.pts), ClipperLib.JoinType.jtRound, p.closed ? ClipperLib.EndType.etClosedLine : ClipperLib.EndType.etOpenRound);
+  for (const p of paths) co.AddPath(toC(p.closed ? p.pts : prolongar(p.pts, prolonga)), ClipperLib.JoinType.jtRound, p.closed ? ClipperLib.EndType.etClosedLine : ClipperLib.EndType.etOpenRound);
   const out = new ClipperLib.Paths();
   co.Execute(out, (larg / 2) * S);
+  return out.map(fromC);
+}
+
+// rasgos que ficariam com menos de "m" mm de material entre eles viram um rasgo só (tira fina quebra e prende a linha)
+function juntarPerto(polys, m) {
+  if (!m) return polys;
+  const co = new ClipperLib.ClipperOffset(2, 0.02 * S);
+  co.AddPaths(polys.map(toC), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const a = new ClipperLib.Paths(); co.Execute(a, (m / 2) * S);
+  const co2 = new ClipperLib.ClipperOffset(2, 0.02 * S);
+  co2.AddPaths(a, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const b = new ClipperLib.Paths(); co2.Execute(b, (-m / 2) * S);
+  return b.map(fromC);
+}
+// contorno de fora de uma faixa em volta dos rasgos (onde vai a lixa)
+function emVolta(polys, d) {
+  const co = new ClipperLib.ClipperOffset(2, 0.02 * S);
+  co.AddPaths(polys.map(toC), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const out = new ClipperLib.Paths(); co.Execute(out, d * S);
   return out.map(fromC);
 }
 
@@ -157,8 +189,9 @@ export function gerarGabarito(project, opcoes = {}) {
   const furos = lerFuros(pl.furos).map((f) => circulo(f.x, f.y, f.d));
   const janelas = pecas.flatMap((p) => p.janela);
   const todasCostura = pecas.flatMap((p) => p.costuras);
-  const rasgoT = uniao(faixa(todasCostura, rasgoTampa));
-  const rasgoB = uniao(faixa(todasCostura, o.rasgoAgulha));
+  const rasgoT = juntarPerto(uniao(faixa(todasCostura, rasgoTampa, o.prolongaRasgo)), o.entreRasgos);
+  const rasgoB = juntarPerto(uniao(faixa(todasCostura, o.rasgoAgulha, o.prolongaRasgo)), o.entreRasgos);
+  const lixa = o.lixa && o.camadas !== 1 ? emVolta(rasgoT, o.larguraLixa) : [];
 
   // ilhas soltas na tampa (costura que fecha a volta) - só existe tampa nas montagens de 2 e 3 placas
   const partes = o.camadas === 1 ? 1 : diferenca([contorno], rasgoT);
@@ -187,16 +220,20 @@ export function gerarGabarito(project, opcoes = {}) {
 
   // monta as placas lado a lado no mesmo arquivo
   const camadas = o.camadas === 1
-    ? [['GABARITO', { corte: [contorno, ...furos, ...janelas], gravar: true }]]
+    ? [['GABARITO', { corte: [...furos, ...janelas], gravar: true }]]
     : o.camadas === 2
-    ? [['TAMPA', { corte: [contorno, ...furos, ...rasgoT], gravar: true }], ['BASE_COM_REBAIXO', { corte: [contorno, ...furos, ...rasgoB], rebaixo: janelas }]]
-    : [['TAMPA', { corte: [contorno, ...furos, ...rasgoT], gravar: true }], ['ENCAIXE', { corte: [contorno, ...furos, ...janelas] }], ['BASE', { corte: [contorno, ...furos, ...rasgoB] }]];
-  const linhas = { CORTE: [], GRAVAR: [], REBAIXO: [], REFERENCIA: [] };
+    ? [['TAMPA', { corte: [...furos, ...rasgoT], gravar: true, lixa }], ['BASE_COM_REBAIXO', { corte: [...furos, ...rasgoB], rebaixo: janelas, lixa: o.lixa ? emVolta(rasgoB, o.larguraLixa) : [] }]]
+    : [['TAMPA', { corte: [...furos, ...rasgoT], gravar: true, lixa }], ['ENCAIXE', { corte: [...furos, ...janelas] }], ['BASE', { corte: [...furos, ...rasgoB], lixa: o.lixa ? emVolta(rasgoB, o.larguraLixa) : [] }]];
+  // camadas separadas por tipo de corte: o programa da router/laser recebe "por dentro" e "por fora" prontos.
+  // Ordem no arquivo: gravação, recortes de dentro e, por último, o contorno da placa (a placa só se solta no fim).
+  const linhas = { GRAVAR: [], REBAIXO: [], CORTE_DENTRO: [], CORTE_FORA: [], LIXA: [], REFERENCIA: [] };
   const txts = [];
   camadas.forEach(([nome, c], i) => {
     const dx = i * (pl.largura + 15);
     const sh = (pts) => pts.map(([x, y]) => [x + dx, y]);
-    c.corte.forEach((p) => linhas.CORTE.push({ pts: sh(p), closed: true }));
+    c.corte.forEach((p) => linhas.CORTE_DENTRO.push({ pts: sh(p), closed: true }));
+    linhas.CORTE_FORA.push({ pts: sh(contorno), closed: true });
+    (c.lixa || []).forEach((p) => linhas.LIXA.push({ pts: sh(p), closed: true }));
     (c.rebaixo || []).forEach((p) => linhas.REBAIXO.push({ pts: sh(p), closed: true }));
     if (c.gravar) {
       gravar.forEach((g) => linhas.GRAVAR.push({ pts: sh(g.pts), closed: false }));
@@ -207,6 +244,7 @@ export function gerarGabarito(project, opcoes = {}) {
     txts.push({ layer: 'REFERENCIA', x: dx, y: -8, h: 5, txt: `${nome} - ${o.material} - ${o.corte}` });
   });
   if (!linhas.REBAIXO.length) delete linhas.REBAIXO;
+  if (!linhas.LIXA.length) delete linhas.LIXA;
   const dxf = writeDXF({ linhas, textos: txts });
   const resumo = {
     placas: camadas.map(([n]) => n), largura: pl.largura, altura: pl.altura, rasgoTampa, rasgoAgulha: o.rasgoAgulha,
@@ -225,13 +263,13 @@ export function testePosicaoPlaca(machine) {
   const alvos = [[pl.agulhaX, pl.agulhaY]];
   for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) alvos.push([dentro(pl.agulhaX + sx * 40, b, pl.largura - b), dentro(pl.agulhaY + sy * 30, b, pl.altura - b)]);
   const f = pl.folga || 0;
-  const linhas = { CORTE: [{ pts: retArred(f, f, pl.largura - 2 * f, pl.altura - 2 * f, Math.max(0, pl.raioCanto - f)), closed: true }], GRAVAR: [] };
+  const linhas = { GRAVAR: [], CORTE_DENTRO: [], CORTE_FORA: [{ pts: retArred(f, f, pl.largura - 2 * f, pl.altura - 2 * f, Math.max(0, pl.raioCanto - f)), closed: true }] };
   alvos.forEach(([x, y]) => {
-    linhas.CORTE.push({ pts: circulo(x, y, 3), closed: true });
+    linhas.CORTE_DENTRO.push({ pts: circulo(x, y, 3), closed: true });
     linhas.GRAVAR.push({ pts: circulo(x, y, 6), closed: true }, { pts: circulo(x, y, 10), closed: true });
     linhas.GRAVAR.push({ pts: [[x - 7, y], [x + 7, y]], closed: false }, { pts: [[x, y - 7], [x, y + 7]], closed: false });
   });
-  lerFuros(pl.furos).forEach((h) => linhas.CORTE.push({ pts: circulo(h.x, h.y, h.d), closed: true }));
+  lerFuros(pl.furos).forEach((h) => linhas.CORTE_DENTRO.push({ pts: circulo(h.x, h.y, h.d), closed: true }));
   const textos = [
     { layer: 'GRAVAR', x: 4, y: pl.altura - 4.5, h: 3, txt: 'TESTE DE POSICAO - TPLACA' },
     { layer: 'GRAVAR', x: pl.largura / 2 - 7, y: 1.5, h: 3, txt: 'FRENTE' },
@@ -256,7 +294,7 @@ export function gerarProva(project, pieceId, opcoes = {}, passo = 0.1) {
   const inst = project.layout.find((l) => l.pieceId === pieceId) || { x: 0, y: 0, rot: 0, mirror: false };
   const base = { ...DEFAULT_SEAM, ...pc.seam }.folgaJanela || 0;
   const folgas = [base - passo, base, base + passo].map((v) => Math.round(v * 100) / 100);
-  const linhas = { CORTE: [], GRAVAR: [] };
+  const linhas = { GRAVAR: [], CORTE_DENTRO: [], CORTE_FORA: [] };
   const textos = [];
   let x = 0;
   folgas.forEach((fj) => {
@@ -273,8 +311,8 @@ export function gerarProva(project, pieceId, opcoes = {}, passo = 0.1) {
     if (o.corte === 'laser') jan = compensar(jan, -(o.compLaser || 0));
     const w = b0.w + 24, h = b0.h + 30;
     const c = o.corte === 'laser' ? (o.compLaser || 0) : 0;
-    linhas.CORTE.push({ pts: retArred(x - c, -c, w + 2 * c, h + 2 * c, 3), closed: true });
-    jan.forEach((q) => linhas.CORTE.push({ pts: q, closed: true }));
+    linhas.CORTE_FORA.push({ pts: retArred(x - c, -c, w + 2 * c, h + 2 * c, 3), closed: true });
+    jan.forEach((q) => linhas.CORTE_DENTRO.push({ pts: q, closed: true }));
     const rot = fj === 0 ? '0' : (fj > 0 ? '+' : '') + String(fj).replace('.', ',');
     textos.push({ layer: 'GRAVAR', x: x + 4, y: h - 8, h: 5, txt: `FOLGA ${rot}` });
     x += w + 5;

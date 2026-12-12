@@ -7,6 +7,8 @@ import { baixar, numerosUsados, registrarNumero, proximoNumero } from '../store.
 import { gerarGabarito, gerarProva, DEFAULT_OPC } from '../core/gabarito.js';
 import { DEFAULT_SEAM } from '../core/stitches.js';
 import { criarZip } from '../core/zip.js';
+import { fichaHTML } from '../core/ficha.js';
+import { VERSAO_APP } from '../store.js';
 import { Sel, Num, Check } from './Campo.jsx';
 
 const nomeSeguro = (s) => (s || 'programa').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 _.-]/g, '').trim().replace(/\s+/g, '_') || 'programa';
@@ -56,9 +58,19 @@ export default function Exportar({ proj, setProj, programa }) {
     const arqs = [{ nome: `dh_pat/${num}.DST`, dados: dst() }];
     if (gab.dxf) arqs.push({ nome: nomeDxf, dados: gab.dxf });
     try { if (pecaProva) arqs.push({ nome: `PROVA_${num}_${opc.corte}.dxf`, dados: gerarProva(proj, pecaProva, opc, passoProva).dxf }); } catch { /* sem peça */ }
-    arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
+    arqs.push({ nome: `${num}_ficha.html`, dados: fichaHTML(proj, programa, opc, VERSAO_APP) });
+    arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. ${num}_ficha.html: ficha para imprimir (abra no navegador) e guardar junto do gabarito.\r\n5. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
     baixar(`${num}_${nomeSeguro(proj.nome)}.zip`, criarZip(arqs), 'application/zip');
     registrarNumero(num, proj.nome);
+  };
+
+  // ficha do programa (A4): abre numa aba para imprimir; se o navegador bloquear, baixa o arquivo
+  const abrirFicha = () => {
+    const html = fichaHTML(proj, programa, opc, VERSAO_APP);
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const w = window.open(url, '_blank');
+    if (!w) baixar(`${num}_ficha.html`, html, 'text/html');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
 
   // folha 1:1 para imprimir em tamanho real e conferir peça/gabarito
@@ -99,6 +111,7 @@ export default function Exportar({ proj, setProj, programa }) {
         {programa.avisos?.length > 0 && <ul className="rounded-md bg-red-50 p-2 text-sm text-red-800">{programa.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" disabled={!pronto} onClick={baixarPacote} style={{ opacity: pronto ? 1 : 0.5 }}>Baixar TUDO ({num}.zip): programa na pasta dh_pat + gabarito + prova</button>
         <button className="btn w-full" disabled={!pronto} onClick={baixarDST} style={{ opacity: pronto ? 1 : 0.5 }}>Só o programa {num}.DST</button>
+        <button className="btn w-full" disabled={!programa.stats?.pecas} onClick={abrirFicha}>Ficha do programa (imprimir e guardar com o gabarito)</button>
         {!pronto && <div className="text-sm text-red-700">{!(programa.stats?.pecas > 0) ? (proj.layout.length ? 'As peças da mesa não têm nenhum trecho de costura. Marque a costura em Peças e costura.' : 'Coloque pelo menos uma peça na Mesa (aba 1) para gerar o programa.') : 'Resolva os avisos em vermelho acima (peça fora da área, encostada em outra ou ponto perto da borda) antes de exportar.'}</div>}
       </div>
       <div className="card space-y-3">
@@ -112,13 +125,16 @@ export default function Exportar({ proj, setProj, programa }) {
           {opc.corte === 'router' && <Num rotulo="Diâmetro da fresa" unid="mm" valor={opc.fresa} onChange={(v) => setO({ fresa: v })} step={0.5} desc="Os cantos internos saem com o raio da fresa." />}
           {opc.camadas !== 1 && <Num rotulo="Rasgo da agulha (base)" unid="mm" valor={opc.rasgoAgulha} onChange={(v) => setO({ rasgoAgulha: v })} step={0.5} desc="Largura do rasgo por onde a agulha atravessa a base." />}
           {opc.camadas !== 1 && <Num rotulo="Folga do calcador (tampa)" unid="mm" valor={opc.folgaCalcador} onChange={(v) => setO({ folgaCalcador: v })} step={0.1} desc="Sobra de cada lado do calcador no rasgo da tampa." />}
+          {opc.camadas !== 1 && <Num rotulo="Rasgo passa da costura" unid="mm" valor={opc.prolongaRasgo} onChange={(v) => setO({ prolongaRasgo: v })} step={0.5} min={0} desc="Nas costuras que não fecham a volta, o rasgo continua esta medida depois do começo e do fim, para o calcador não bater. Mercado: 3 a 5 mm." />}
+          {opc.camadas !== 1 && <Num rotulo="Material mínimo entre rasgos" unid="mm" valor={opc.entreRasgos} onChange={(v) => setO({ entreRasgos: v })} step={0.5} min={0} desc="Dois rasgos mais perto que isso viram um rasgo só (tira fina de acrílico quebra e prende a linha)." />}
+          {opc.camadas !== 1 && <Check rotulo="Marcar onde colar a lixa" valor={opc.lixa} onChange={(v) => setO({ lixa: v })} desc={`Camada LIXA (só desenho, não corta): faixa de ${String(opc.larguraLixa).replace('.', ',')} mm dos dois lados do rasgo, onde se cola a lixa que segura o couro sem deixar escorregar.`} />}
         </div>
         {gab.erro ? <div className="rounded-md bg-red-50 p-2 text-sm text-red-800">{gab.erro}</div> : (
           <div className="text-sm text-slate-700">Placas: {gab.resumo?.placas.join(', ')} · {gab.resumo?.largura} × {gab.resumo?.altura} mm{opc.camadas !== 1 ? ` · rasgo da tampa ${gab.resumo?.rasgoTampa.toFixed(1)} mm` : ''} · {gab.resumo?.janelas} janela(s) · {gab.resumo?.furos} furo(s)</div>
         )}
         {gab.avisos?.length > 0 && <ul className="space-y-1 rounded-md bg-amber-50 p-2 text-sm text-amber-900">{gab.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" onClick={baixarDXF} disabled={!gab.dxf} style={{ opacity: gab.dxf ? 1 : 0.5 }}>Baixar DXF do gabarito</button>
-        <p className="text-xs text-slate-500">Camadas do arquivo: CORTE (cortar atravessando), REBAIXO (fresar na profundidade do couro), GRAVAR (textos e cruz da origem, só marcar) e REFERENCIA (não cortar). Router: no programa da router, mande cortar POR DENTRO da linha nas janelas e POR FORA no contorno da placa.</p>
+        <p className="text-xs text-slate-500">Camadas do arquivo, cada uma com uma cor: GRAVAR (textos e cruz da origem, só marcar), REBAIXO (fresar na profundidade do couro), CORTE_DENTRO (janelas, rasgos e furos: cortar POR DENTRO da linha), CORTE_FORA (contorno da placa: cortar POR FORA, sempre por último), LIXA e REFERENCIA (não cortar). No programa do laser/router, configure uma vez cada camada e salve como modelo.</p>
         <button className="btn w-full" onClick={baixarFolha} disabled={!geom.length}>Baixar folha 1:1 para imprimir</button>
         <p className="text-xs text-slate-500">Imprima em tamanho real e meça a régua de 100 mm. Coloque a peça e o gabarito cortado em cima para conferir antes da máquina.</p>
       </div>

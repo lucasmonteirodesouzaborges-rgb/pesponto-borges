@@ -69,6 +69,32 @@ export async function testarV15(ok) {
   const be = re.contours[0] ? bbox([re.contours[0]]) : null;
   ok(be && Math.abs(be.x0 + 25) < 0.05 && Math.abs(be.x1 + 20) < 0.05, `arco espelhado fica do lado certo (x de ${be?.x0.toFixed(1)} a ${be?.x1.toFixed(1)}, esperado -25 a -20)`);
 
+  // --- ponto menor nas curvas fechadas, igual nas retas
+  {
+    const { seamStitches } = await import('../src/core/stitches.js');
+    const circ = Array.from({ length: 200 }, (_, i) => { const t = (i / 200) * 2 * Math.PI; return [5 * Math.cos(t), 5 * Math.sin(t)]; });
+    const pc = { id: 'c', contour: circ, seam: { ponto: 3, arremate: { tipo: 'nenhum' } } };
+    const st = seamStitches(pc)[0].stitches;
+    const ds = st.slice(1).map((p, i) => Math.hypot(p[0] - st[i][0], p[1] - st[i][1]));
+    const flecha = Math.max(...ds.map((d) => 3.5 - Math.sqrt(3.5 * 3.5 - (d / 2) ** 2)));
+    ok(Math.max(...ds) < 2.5 && Math.min(...ds) >= 1.5 && flecha <= 0.21, `curva de raio 3,5 mm: ponto encurta para ${Math.max(...ds).toFixed(2)} mm, fio corta só ${flecha.toFixed(2)} mm da curva`);
+    const st0 = seamStitches({ ...pc, seam: { ...pc.seam, curvaTol: 0 } })[0].stitches;
+    const d0 = Math.max(...st0.slice(1).map((p, i) => Math.hypot(p[0] - st0[i][0], p[1] - st0[i][1])));
+    ok(d0 > 2.6, `com a opção desligada, o ponto fica igual em toda a volta (${d0.toFixed(2)} mm)`);
+  }
+
+  // --- ficha do programa
+  {
+    const { fichaHTML } = await import('../src/core/ficha.js');
+    const { buildProgram, DEFAULT_MACHINE } = await import('../src/core/program.js');
+    const { retanguloExemplo } = await import('../src/core/samples.js');
+    const r = retanguloExemplo(100, 40);
+    const pj = { nome: 'Teste <ficha>', numero: '123', machine: DEFAULT_MACHINE, pieces: [r], layout: [{ id: 'a', pieceId: r.id, x: 100, y: 60, rot: 0, rotulo: '1E' }, { id: 'b', pieceId: r.id, x: 240, y: 60, rot: 0, rotulo: '1D' }] };
+    const pr = buildProgram(pj);
+    const h = fichaHTML(pj, pr, { camadas: 1 }, 'v15');
+    ok(h.includes('<div class="num">123</div>') && (h.match(/<circle/g) || []).length === pr.order.length && h.includes('Teste &lt;ficha&gt;'), `ficha do programa: número, ${pr.order.length} costuras numeradas na ordem, nome protegido`);
+  }
+
   // --- medida suspeita e textos sem acento
   ok(medidaSuspeita(4, 2) && medidaSuspeita(4, 2).sugestoes[0].fator === 25.4, 'peça de 4 mm: sugere que estava em polegada');
   ok(medidaSuspeita(120, 60) === null, 'peça de 120 × 60 mm: medida normal, sem aviso');

@@ -399,6 +399,9 @@ export default function Pecas({ proj, setProj, irPara }) {
               )}
               <Num rotulo="Comprimento do ponto" unid="mm" valor={s.ponto} onChange={(v) => updSeam({ ponto: v })} step={0.1} min={0.5} max={12}
                 desc="Distância entre dois furos da agulha. Calçado: normalmente 2,5 a 4 mm." />
+              <Sel rotulo="Ponto nas curvas" valor={String(s.curvaTol ?? 0.2)} onChange={(v) => updSeam({ curvaTol: +v })}
+                opcoes={[['0.2', 'Encurta nas curvas fechadas (recomendado)'], ['0.1', 'Encurta mais (curva bem redonda)'], ['0', 'Igual em toda a volta']]}
+                desc="Em curva fechada (ex.: bico, canto arredondado) o ponto comprido fica reto e 'corta' a curva. Os programas profissionais encurtam o ponto ali, sem ficar menor que 1,5 mm (não picota o couro)." />
               {s.modo !== 'dxf' && <>
                 <Num rotulo="Distância da borda" unid="mm" valor={s.distBorda} onChange={(v) => updSeam({ distBorda: v })} step={0.1} min={0.5}
                   desc="Da borda da peça até a linha de costura. Seu padrão: 1,5 mm." />
