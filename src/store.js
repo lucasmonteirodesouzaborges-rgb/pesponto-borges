@@ -8,7 +8,7 @@ const K_MAQS = 'pesponto:maquinas';      // lista de máquinas
 const K_MAQ_ATIVA = 'pesponto:maquinaAtiva';
 const K_NUMS = 'pesponto:numeros';       // números de programa já exportados
 const K_SCAN = 'pesponto:scanner';       // calibração do scanner (mm por pixel em X e Y)
-export const VERSAO_APP = 'v17';
+export const VERSAO_APP = 'v18';
 export const NOME_PADRAO = 'Novo programa';
 
 const novoId = () => 'pj' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

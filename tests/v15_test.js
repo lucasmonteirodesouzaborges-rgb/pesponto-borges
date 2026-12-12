@@ -193,3 +193,41 @@ export async function testarV17(ok) {
   const so = aplicarNaCostura({ stitches: q0.stitches, inst: { id: 'a' }, idx: 0 }, [{ inst: 'a', costura: 0, n, de: 5, ate: 5, tipo: 'pular' }]);
   ok(so.partes.length === 1 && so.partes[0].stitches.length === n - 1, 'tirar um ponto: costura segue sem ele');
 }
+
+// ---- v18: rasgo do gabarito de 2/3 placas acompanha os pontos movidos no editor ----
+export async function testarV18(ok) {
+  const { buildProgram, DEFAULT_MACHINE, placaDaMaquina } = await import('../src/core/program.js');
+  const { gerarGabarito } = await import('../src/core/gabarito.js');
+  const { retanguloExemplo } = await import('../src/core/samples.js');
+  const r = retanguloExemplo(100, 40);
+  const base = { machine: DEFAULT_MACHINE, pieces: [r], layout: [{ id: 'a', pieceId: r.id, x: 175, y: 80, rot: 0, rotulo: '1E' }], gabarito: { camadas: 2 } };
+  const p0 = buildProgram(base);
+  const q0 = p0.order[0], n = q0.stitches.length;
+  // ponto no meio de um lado comprido, movido 2,5 mm para dentro da peça (fora do rasgo de 3 mm original)
+  const xs = q0.stitches.map((p) => p[0]), ys = q0.stitches.map((p) => p[1]);
+  const meio = [(Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...ys)];
+  let i = 0; q0.stitches.forEach((p, k) => { if (Math.hypot(p[0] - meio[0], p[1] - meio[1]) < Math.hypot(q0.stitches[i][0] - meio[0], q0.stitches[i][1] - meio[1])) i = k; });
+  const dy = 2.5; // lado da frente: +Y vai para dentro da peça
+  const proj = { ...base, edicoes: [{ id: 'e', inst: 'a', costura: 0, n, de: i, ate: i, tipo: 'mover', dx: 0, dy }] };
+  const p1 = buildProgram(proj);
+  ok(!Object.keys(p1.probs).length, 'ponto movido 2,5 mm para dentro da peça: agulha continua dentro da peça');
+  ok(p1.avisos.some((a) => /rasgo do gabarito/.test(a)), 'aviso: rasgo redesenhado, cortar o gabarito de novo se já estava cortado');
+  ok(!buildProgram({ ...proj, gabarito: { camadas: 1 } }).avisos.some((a) => /rasgo do gabarito/.test(a)), 'placa única: sem esse aviso (a janela já é conferida)');
+  // o ponto movido tem que estar dentro de um recorte da BASE (2ª placa) no DXF novo, e fora no antigo
+  const pl = placaDaMaquina(DEFAULT_MACHINE);
+  const pm = p1.order[0].stitches[i];
+  const alvo = [pm[0] - pl.x0 + pl.largura + 15, pm[1] - pl.y0];
+  const dentroDe = (dxf) => {
+    const ent = new DxfParserCheck().parseSync(dxf).entities.filter((e) => e.layer === 'CORTE_DENTRO' && e.vertices);
+    // par-ímpar somando todos os contornos (o rasgo de uma costura fechada é um anel: contorno de fora + furo)
+    return ent.filter((e) => { const v = e.vertices; let c = false; for (let a = 0, b = v.length - 1; a < v.length; b = a++) { if ((v[a].y > alvo[1]) !== (v[b].y > alvo[1]) && alvo[0] < ((v[b].x - v[a].x) * (alvo[1] - v[a].y)) / (v[b].y - v[a].y) + v[a].x) c = !c; } return c; }).length % 2 === 1;
+  };
+  const novo = gerarGabarito(proj, { camadas: 2 }), velho = gerarGabarito(base, { camadas: 2 });
+  ok(dentroDe(novo.dxf) && !dentroDe(velho.dxf), `rasgo da agulha acompanha o ponto movido (novo: ${dentroDe(novo.dxf)}, antes da edição: ${dentroDe(velho.dxf)})`);
+  // trecho "não costurar" grande: o rasgo deixa de passar ali
+  const pular = { ...base, edicoes: [{ id: 'p', inst: 'a', costura: 0, n, de: 10, ate: 60, tipo: 'pular', arremate: true }] };
+  const mid = q0.stitches[35];
+  const alvo2 = [mid[0] - pl.x0 + pl.largura + 15, mid[1] - pl.y0];
+  alvo.splice(0, 2, ...alvo2);
+  ok(!dentroDe(gerarGabarito(pular, { camadas: 2 }).dxf) && dentroDe(velho.dxf), 'trecho sem costura: o rasgo não é cortado ali (a placa fica mais firme)');
+}

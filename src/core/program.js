@@ -186,6 +186,30 @@ export function buildProgram(project) {
       if (d < folga - 1e-6) { r.n++; r.pior = Math.min(r.pior, d); if (q.movidos?.includes(q.orig?.[i])) r.movidos++; }
     });
   });
+  // gabarito de 2 ou 3 placas: o rasgo acompanha o ponto movido; se o gabarito já foi cortado, ele não serve mais
+  const camadas = project.gabarito?.camadas || 1;
+  if (camadas > 1) {
+    const meio = (project.gabarito?.rasgoAgulha ?? 3) / 2;
+    let fora = 0, maior = 0;
+    const visto = new Set();
+    order.forEach((q) => {
+      if (!q.movidos?.length || !q.original) return;
+      q.stitches.forEach((p, i) => {
+        const o = q.orig?.[i];
+        const chave = q.inst.id + ':' + q.idx + ':' + o;
+        if (!q.movidos.includes(o) || visto.has(chave)) return;
+        visto.add(chave);
+        let d = Infinity;
+        for (let j = 1; j < q.original.length; j++) {
+          const a = q.original[j - 1], b = q.original[j], vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1e-12;
+          const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L2));
+          d = Math.min(d, Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy));
+        }
+        if (d > meio - 0.5) { fora++; maior = Math.max(maior, d); }
+      });
+    });
+    if (fora) avisos.push(`${fora} ponto(s) movido(s) no editor saíram até ${maior.toFixed(1)} mm da costura original: o rasgo do gabarito (${camadas} placas) foi redesenhado para acompanhar. Se o gabarito já estava cortado, corte de novo com o DXF novo, senão a agulha bate no acrílico.`);
+  }
   Object.entries(ruins).forEach(([id, r]) => {
     if (!r.n) return;
     const ed = r.movidos ? ` (${r.movidos} deles movido(s) no editor de pontos)` : '';

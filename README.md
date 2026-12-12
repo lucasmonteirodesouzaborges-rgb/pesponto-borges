@@ -30,6 +30,11 @@ Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST con
 
 Pesquisa de mercado que embasou a v15: `reports/Softwares de costura programada.md` (notas em `research_notes/`).
 
+## v18 (o que mudou)
+- Gabarito de 2 e 3 placas: os rasgos (da agulha e do calcador) agora seguem o caminho real da agulha, já com as edições do editor de pontos. Ponto movido fica dentro do rasgo; trecho marcado "não costurar" não é rasgado (a placa fica mais firme). A camada REFERENCIA mostra esse caminho.
+- Aviso quando um ponto movido sai mais que meio rasgo da costura original: se o gabarito já estava cortado, é preciso cortar de novo.
+- A meia-lua do dedo (placa única) considera os pontos editados para ficar longe da costura.
+
 ## v17 (o que mudou)
 - Nova aba **3. Editar pontos** (feita para o computador; no celular funciona com os botões): anda ponto a ponto como no painel (costura, ponto, X/Y a partir da origem, velocidade), zoom com a roda do mouse, arrastar para mover a vista, Shift+clique para marcar trecho, teclas ← → PageUp PageDown Home End.
 - No trecho marcado: **velocidade** (vai para "Ajustes para fazer no painel" e para a ficha, em laranja), **não costurar** (corta, salta e recomeça, com arremate nas pontas novas) ou tirar um ponto, e **mover** (setinhas de 0,5 mm ou valor exato). Ponto movido perto da borda do gabarito bloqueia o DST, como os outros.

@@ -2,7 +2,7 @@
 import ClipperLib from 'clipper-lib';
 import { transformPts, bbox, area, offsetPolygon } from './geom.js';
 import { seamPaths, seamStitches, DEFAULT_SEAM } from './stitches.js';
-import { placedWindow, DEFAULT_MACHINE, placaDaMaquina } from './program.js';
+import { placedWindow, DEFAULT_MACHINE, placaDaMaquina, buildProgram } from './program.js';
 import { writeDXF } from './dxfExport.js';
 
 const S = 1000;
@@ -160,6 +160,10 @@ export function gerarGabarito(project, opcoes = {}) {
 
   const byId = Object.fromEntries(project.pieces.map((p) => [p.id, p]));
   const mv = (pts) => pts.map(([x, y]) => [x - pl.x0, y - pl.y0]); // mesa -> placa (canto esquerdo-frente do rebaixo = 0,0)
+  // pontos como a máquina vai costurar (já com as edições do editor de pontos: mover, não costurar)
+  let prog = null;
+  try { prog = buildProgram(project); } catch { prog = null; }
+  const partesDe = (instId) => (prog?.order || []).filter((q) => q.inst.id === instId);
   const pecas = project.layout.filter((l) => byId[l.pieceId]).map((inst) => {
     const pc = byId[inst.pieceId];
     const costuras = seamPaths(pc).map((q) => ({ pts: mv(transformPts(q.pts, inst)), closed: q.closed }));
@@ -167,7 +171,9 @@ export function gerarGabarito(project, opcoes = {}) {
     let dedoAviso = null;
     if (o.dedo && o.camadas === 1 && janela.length) {
       let pontos = [];
-      try { pontos = seamStitches(pc).flatMap((q) => mv(transformPts(q.stitches, inst))); } catch { /* sem costura */ }
+      const partes = partesDe(inst.id);
+      if (partes.length) pontos = partes.flatMap((q) => mv(q.stitches));
+      else try { pontos = seamStitches(pc).flatMap((q) => mv(transformPts(q.stitches, inst))); } catch { /* sem costura */ }
       const bm = pl.bordaMin;
       const ml = meiaLua(janela[0], pontos, o.raioDedo, { x0: bm, y0: bm, x1: pl.largura - bm, y1: pl.altura - bm });
       if (!ml) dedoAviso = `${inst.rotulo}: não coube a meia-lua do dedo sem comer a borda da placa. Afaste a peça da borda na Mesa ou desligue a meia-lua.`;
@@ -177,7 +183,10 @@ export function gerarGabarito(project, opcoes = {}) {
       }
     }
     if (o.corte === 'laser') janela = compensar(janela, -(o.compLaser || 0));
-    return { inst, janela, costuras, dedoAviso };
+    // caminho dos rasgos = caminho real da agulha (com as edições); sem programa, usa a costura desenhada
+    const partes = partesDe(inst.id);
+    const caminhoAgulha = partes.length ? partes.map((q) => ({ pts: mv(q.stitches), closed: false })) : costuras;
+    return { inst, janela, costuras, caminhoAgulha, dedoAviso };
   });
   if (!pecas.length) throw new Error('Não há peças na mesa.');
 
@@ -189,8 +198,9 @@ export function gerarGabarito(project, opcoes = {}) {
   const furos = lerFuros(pl.furos).map((f) => circulo(f.x, f.y, f.d));
   const janelas = pecas.flatMap((p) => p.janela);
   const todasCostura = pecas.flatMap((p) => p.costuras);
-  const rasgoT = juntarPerto(uniao(faixa(todasCostura, rasgoTampa, o.prolongaRasgo)), o.entreRasgos);
-  const rasgoB = juntarPerto(uniao(faixa(todasCostura, o.rasgoAgulha, o.prolongaRasgo)), o.entreRasgos);
+  const todasAgulha = pecas.flatMap((p) => p.caminhoAgulha);
+  const rasgoT = juntarPerto(uniao(faixa(todasAgulha, rasgoTampa, o.prolongaRasgo)), o.entreRasgos);
+  const rasgoB = juntarPerto(uniao(faixa(todasAgulha, o.rasgoAgulha, o.prolongaRasgo)), o.entreRasgos);
   const lixa = o.lixa && o.camadas !== 1 ? emVolta(rasgoT, o.larguraLixa) : [];
 
   // ilhas soltas na tampa (costura que fecha a volta) - só existe tampa nas montagens de 2 e 3 placas
@@ -239,7 +249,7 @@ export function gerarGabarito(project, opcoes = {}) {
       gravar.forEach((g) => linhas.GRAVAR.push({ pts: sh(g.pts), closed: false }));
       // rótulos de peça: na placa única ficam fora da janela (em cima dela não dá para gravar)
       textos.forEach((t) => txts.push({ layer: 'GRAVAR', ...t, x: t.x + dx }));
-      todasCostura.forEach((q) => linhas.REFERENCIA.push({ pts: sh(q.pts), closed: q.closed }));
+      todasAgulha.forEach((q) => linhas.REFERENCIA.push({ pts: sh(q.pts), closed: q.closed }));
     }
     txts.push({ layer: 'REFERENCIA', x: dx, y: -8, h: 5, txt: `${nome} - ${o.material} - ${o.corte}` });
   });
