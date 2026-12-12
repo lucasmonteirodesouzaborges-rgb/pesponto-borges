@@ -29,3 +29,8 @@ Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST con
 - Teste de posição com descida real da agulha; abre sem internet já na 1ª visita; publicação com confirmação.
 
 Pesquisa de mercado que embasou a v15: `reports/Softwares de costura programada.md` (notas em `research_notes/`).
+
+## v16 (o que mudou)
+- Quadro "Ajustes para fazer no painel" em Exportar e na ficha: trechos para costurar devagar (cantos e curvas fechadas), com número do primeiro e do último ponto de cada costura e a velocidade sugerida; desenho da ficha com esses trechos em vermelho.
+- Limite de área: quanto o programa anda a partir da origem para cada lado (o painel dá E-015 se o limite dele for menor).
+- Referências do painel corrigidas pelo manual Dahao Touch Panel HA (o painel da TC-3520 é o 6E442R-2HA).

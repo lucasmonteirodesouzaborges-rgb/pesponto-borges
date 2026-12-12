@@ -3,11 +3,12 @@ import { writeDST } from '../core/dst.js';
 import { transformPts, bbox } from '../core/geom.js';
 import { placedWindow } from '../core/program.js';
 import { seamPaths } from '../core/stitches.js';
-import { baixar, numerosUsados, registrarNumero, proximoNumero } from '../store.js';
+import { baixar, numerosUsados, registrarNumero, proximoNumero, salvarMaquina } from '../store.js';
 import { gerarGabarito, gerarProva, DEFAULT_OPC } from '../core/gabarito.js';
 import { DEFAULT_SEAM } from '../core/stitches.js';
 import { criarZip } from '../core/zip.js';
 import { fichaHTML } from '../core/ficha.js';
+import { ajustesPainel, alcanceDaOrigem } from '../core/painel.js';
 import { VERSAO_APP } from '../store.js';
 import { Sel, Num, Check } from './Campo.jsx';
 
@@ -19,6 +20,10 @@ export default function Exportar({ proj, setProj, programa }) {
   const setO = (ch) => { const n = { ...opc, ...ch }; setOpc(n); setProj({ ...proj, gabarito: n }); };
   const gab = React.useMemo(() => { try { return { ...gerarGabarito(proj, opc), erro: null }; } catch (e) { return { erro: e.message, avisos: [] }; } }, [proj, opc]);
   const byId = Object.fromEntries(proj.pieces.map((p) => [p.id, p]));
+  const ajustes = useMemo(() => ajustesPainel(programa, m), [programa, m]);
+  const alcance = useMemo(() => alcanceDaOrigem(programa.cmds), [programa]);
+  const nLentos = ajustes.reduce((s, a) => s + a.lentos.length, 0);
+  const setM = (ch) => { const nm = { ...m, ...ch }; salvarMaquina(nm); setProj({ ...proj, machine: nm }); }; // vale para a máquina, não só para o projeto
   const pronto = programa.stats?.pecas > 0 && !Object.keys(programa.probs || {}).length;
 
   const geom = useMemo(() => proj.layout.filter((l) => byId[l.pieceId]).map((inst) => {
@@ -58,7 +63,7 @@ export default function Exportar({ proj, setProj, programa }) {
     const arqs = [{ nome: `dh_pat/${num}.DST`, dados: dst() }];
     if (gab.dxf) arqs.push({ nome: nomeDxf, dados: gab.dxf });
     try { if (pecaProva) arqs.push({ nome: `PROVA_${num}_${opc.corte}.dxf`, dados: gerarProva(proj, pecaProva, opc, passoProva).dxf }); } catch { /* sem peça */ }
-    arqs.push({ nome: `${num}_ficha.html`, dados: fichaHTML(proj, programa, opc, VERSAO_APP) });
+    arqs.push({ nome: `${num}_ficha.html`, dados: fichaHTML(proj, programa, opc, VERSAO_APP, ajustes, alcance) });
     arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. ${num}_ficha.html: ficha para imprimir (abra no navegador) e guardar junto do gabarito.\r\n5. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
     baixar(`${num}_${nomeSeguro(proj.nome)}.zip`, criarZip(arqs), 'application/zip');
     registrarNumero(num, proj.nome);
@@ -66,7 +71,7 @@ export default function Exportar({ proj, setProj, programa }) {
 
   // ficha do programa (A4): abre numa aba para imprimir; se o navegador bloquear, baixa o arquivo
   const abrirFicha = () => {
-    const html = fichaHTML(proj, programa, opc, VERSAO_APP);
+    const html = fichaHTML(proj, programa, opc, VERSAO_APP, ajustes, alcance);
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const w = window.open(url, '_blank');
     if (!w) baixar(`${num}_ficha.html`, html, 'text/html');
@@ -114,6 +119,30 @@ export default function Exportar({ proj, setProj, programa }) {
         <button className="btn w-full" disabled={!programa.stats?.pecas} onClick={abrirFicha}>Ficha do programa (imprimir e guardar com o gabarito)</button>
         {!pronto && <div className="text-sm text-red-700">{!(programa.stats?.pecas > 0) ? (proj.layout.length ? 'As peças da mesa não têm nenhum trecho de costura. Marque a costura em Peças e costura.' : 'Coloque pelo menos uma peça na Mesa (aba 1) para gerar o programa.') : 'Resolva os avisos em vermelho acima (peça fora da área, encostada em outra ou ponto perto da borda) antes de exportar.'}</div>}
       </div>
+      {programa.stats?.pecas > 0 && <div className="card space-y-2 lg:col-span-2">
+        <div className="font-semibold">Ajustes para fazer no painel (o arquivo DST não leva isso)</div>
+        <div className="rounded-md bg-slate-50 p-2 text-sm">
+          <b>Limite de área.</b> A partir da origem, este programa anda: <b>esquerda {alcance.esquerda} mm · direita {alcance.direita} mm · frente {alcance.frente} mm · fundo {alcance.fundo} mm</b>.
+          <div className="text-xs text-slate-600">O limite de área do painel precisa ser pelo menos isso para cada lado, senão aparece o erro E-015 (fora da área). No manual do painel HA são os parâmetros N-2 (esquerda), N-3 (direita), N-4 e N-5 (Y para cima e para baixo); confira os códigos no seu painel antes de mudar.</div>
+        </div>
+        <div className="text-sm">
+          <b>Velocidade nos cantos e curvas fechadas.</b> {nLentos ? `${nLentos} trecho(s) sugerido(s):` : 'Nenhum trecho pede velocidade menor.'}
+          {nLentos > 0 && <ul className="mt-1 space-y-0.5">{ajustes.filter((a) => a.lentos.length).map((a) => (
+            <li key={a.costura}>Costura {a.costura} (peça {a.rotulo}, {a.pontos} pontos): {a.lentos.map((t) => `pontos ${t.de} a ${t.ate} (${t.motivo})`).join('; ')} → <b>{m.velLenta}</b></li>))}</ul>}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Check rotulo="Sugerir trechos lentos" valor={m.lentoAuto !== false} onChange={(v) => setM({ lentoAuto: v })} desc="Acha sozinho os cantos e as curvas fechadas. Desligue se a máquina já costura bem na velocidade normal." />
+          <Num rotulo="Velocidade nesses trechos" unid="pontos/min" valor={m.velLenta} onChange={(v) => setM({ velLenta: v })} step={100} min={200} max={2700} desc="O painel aceita de 200 a 2700. Couro grosso ou canto vivo: 800 a 1200." />
+          <Num rotulo="Curva fechada abaixo de" unid="mm de raio" valor={m.raioLento} onChange={(v) => setM({ raioLento: v })} step={1} min={1} desc="Curvas mais fechadas que isso entram como trecho lento." />
+        </div>
+        <ol className="list-decimal space-y-0.5 pl-5 text-xs text-slate-600">
+          <li>No painel: Modificar → <b>Velocidade do trecho</b>.</li>
+          <li>Ande com as setas até o 1º ponto do trecho (o painel mostra o número do ponto) → OK. Ande até o último → OK.</li>
+          <li>Digite a velocidade → OK → <b>Salvar</b> com o mesmo número.</li>
+          <li>Se depois mudar a forma aqui e carregar o DST de novo, a velocidade some: refaça estes ajustes. Na ficha impressa, os trechos aparecem em vermelho no desenho.</li>
+        </ol>
+        <div className="text-xs text-amber-800">A contagem de pontos começa em 1 na primeira descida da agulha de cada costura. Na primeira vez, confira no painel se o número bate; se o painel contar os saltos junto, o trecho aparece deslocado de poucos pontos.</div>
+      </div>}
       <div className="card space-y-3">
         <div className="font-semibold">Gabarito para corte</div>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -169,7 +198,7 @@ export default function Exportar({ proj, setProj, programa }) {
         <div className="mb-1 font-semibold">Antes de costurar (sempre)</div>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
           <li>Descompacte o ZIP e copie a pasta <b>dh_pat</b> para a raiz do pendrive. Carregue o programa no painel com o carro na origem e aceite a conversão para NSP.</li>
-          <li>Se o painel acusar "fora da área" (E-015 ou M-016), confira os limites de costura nos parâmetros 460 e 461 do painel.</li>
+          <li>Se o painel acusar "fora da área" (E-015 ou M-016), confira o limite de área do painel com os valores do quadro "Ajustes para fazer no painel".</li>
           <li>Confira no painel se o desenho e as medidas batem com a tela daqui.</li>
           <li>Monte o gabarito e leve a agulha até a cruz da origem pelo painel. Se não coincidir, corrija a origem no painel.</li>
           <li>Rode sem linha, em velocidade mínima, com as mãos longe do gabarito.</li>

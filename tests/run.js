@@ -16,7 +16,7 @@ import { criarZip } from '../src/core/zip.js';
 import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, indicesTrecho } from '../src/core/editContorno.js';
 import { remapearPorContorno } from '../src/core/stitches.js';
 import { placaDaMaquina, areaUtil } from '../src/core/program.js';
-import { testarV15 } from './v15_test.js';
+import { testarV15, testarV16 } from './v15_test.js';
 
 let falhas = 0;
 const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
@@ -256,6 +256,7 @@ testarScanner(ok);
 }
 
 await testarV15(ok);
+await testarV16(ok);
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
 process.exit(falhas ? 1 : 0);

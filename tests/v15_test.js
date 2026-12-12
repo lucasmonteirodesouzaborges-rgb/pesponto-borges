@@ -102,3 +102,31 @@ export async function testarV15(ok) {
   const d = writeDXF({ linhas: { CORTE: [] }, textos: [{ layer: 'GRAVAR', x: 0, y: 0, h: 3, txt: 'Traseiro Ação' }] });
   ok(/^[\x00-\x7f]*$/.test(d) && d.includes('Traseiro Acao'), 'DXF do gabarito só com caracteres simples');
 }
+
+// ---- v16: ajustes para o painel
+export async function testarV16(ok) {
+  const { trechosLentos, ajustesPainel, alcanceDaOrigem } = await import('../src/core/painel.js');
+  const { buildProgram, DEFAULT_MACHINE } = await import('../src/core/program.js');
+  const { retanguloExemplo, traseiroExemplo } = await import('../src/core/samples.js');
+  // reta comprida: nada lento; quadrado: 4 cantos
+  const reta = Array.from({ length: 30 }, (_, i) => [i * 3, 0]);
+  ok(trechosLentos(reta).length === 0, 'reta: nenhum trecho lento');
+  const q = []; for (const [a, b] of [[[0, 0], [30, 0]], [[30, 0], [30, 30]], [[30, 30], [0, 30]], [[0, 30], [0, 0]]]) for (let i = 0; i < 10; i++) q.push([a[0] + ((b[0] - a[0]) * i) / 10, a[1] + ((b[1] - a[1]) * i) / 10]);
+  q.push([0, 0]);
+  const tq = trechosLentos(q);
+  ok(tq.length === 3 && tq.every((t) => t.motivo === 'canto'), `quadrado: 3 cantos internos marcados (${tq.map((t) => `${t.de}-${t.ate}`).join(', ')})`);
+  // arremate vai-e-volta não vira canto
+  const vv = [[0, 0], [1.5, 0], [3, 0], [1.5, 0], [0, 0], [3, 0], [6, 0], [9, 0], [12, 0]];
+  ok(trechosLentos(vv).length === 0, 'vai e volta do arremate não conta como canto');
+  // programa real
+  const r = retanguloExemplo(100, 40), t = traseiroExemplo();
+  const pj = { machine: DEFAULT_MACHINE, pieces: [r, t], layout: [{ id: 'a', pieceId: r.id, x: 100, y: 60, rot: 0, rotulo: 'R' }, { id: 'b', pieceId: t.id, x: 250, y: 100, rot: 0, rotulo: 'T' }] };
+  const pr = buildProgram(pj);
+  const aj = ajustesPainel(pr, DEFAULT_MACHINE);
+  const ret = aj.find((a) => a.rotulo === 'R');
+  ok(ret && ret.lentos.length >= 3 && ret.lentos.every((x) => x.de >= 1 && x.ate <= ret.pontos), `retângulo: ${ret?.lentos.length} trechos lentos nos cantos, numerados dentro da costura`);
+  ok(ajustesPainel(pr, { ...DEFAULT_MACHINE, lentoAuto: false }).every((a) => !a.lentos.length), 'opção desligada: nenhuma sugestão');
+  const al = alcanceDaOrigem(pr.cmds);
+  const xs = pr.cmds.filter((c) => c.x !== undefined).map((c) => c.x), ys = pr.cmds.filter((c) => c.y !== undefined).map((c) => c.y);
+  ok(al.esquerda === Math.ceil(-Math.min(0, ...xs) - 1e-9) && al.fundo === Math.ceil(Math.max(0, ...ys) - 1e-9) && al.direita > 0, `alcance a partir da origem: esq ${al.esquerda}, dir ${al.direita}, frente ${al.frente}, fundo ${al.fundo} mm`);
+}

@@ -23,6 +23,10 @@ export const DEFAULT_MACHINE = {
   ppm: 1500,             // velocidade média de costura para estimar tempo (pontos por minuto)
   folgaAgulha: 0.8,      // distância mínima de qualquer ponto até a borda da janela (agulha não bate no gabarito), mm
   espacoJanelas: 6,      // distância mínima entre janelas do gabarito, mm
+  lentoAuto: true,       // sugerir trechos para costurar devagar (cantos e curvas fechadas), para ajustar no painel
+  velLenta: 1200,        // velocidade sugerida nesses trechos, pontos por minuto
+  cantoLento: 35,        // a partir desta mudança de direção é canto (graus)
+  raioLento: 8,          // curva com raio menor que isto é curva fechada, mm
 };
 
 // Placa do gabarito = encaixe de acrílico que entra justo no REBAIXO do quadro da máquina.
