@@ -252,3 +252,13 @@ export function pontosPerigosos(piece, folga = 0.8) {
   }
   return out;
 }
+
+// Mantém os trechos no mesmo lugar quando o CONTORNO muda (edição de piques, retas, pontos)
+export function remapearPorContorno(pecaAntes, pecaDepois) {
+  const sA = { ...DEFAULT_SEAM, ...pecaAntes.seam };
+  const tr = sA.trechos || [{ de: 0, ate: 1 }];
+  if (voltaInteira(tr) || !tr.length) return tr;
+  const rA = anelCostura(pecaAntes), rN = anelCostura(pecaDepois);
+  if (!rA || !rN) return tr;
+  return tr.map((t) => ({ de: fracaoNoAnel(rN, pontoNoAnel(rA, t.de)).f, ate: fracaoNoAnel(rN, pontoNoAnel(rA, t.ate)).f }));
+}

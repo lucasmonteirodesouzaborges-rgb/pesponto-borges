@@ -11,6 +11,8 @@ import { seamStitches, pontosPerigosos, editarTrechos, remapearTrechos, anelCost
 import { length, girarPts, anguloEndireitar, area, bbox } from '../src/core/geom.js';
 import { testarScanner } from './scan_test.js';
 import { gerarGabarito, testePosicaoPlaca } from '../src/core/gabarito.js';
+import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, indicesTrecho } from '../src/core/editContorno.js';
+import { remapearPorContorno } from '../src/core/stitches.js';
 import { placaDaMaquina, areaUtil } from '../src/core/program.js';
 
 let falhas = 0;
@@ -165,6 +167,37 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   const dst = writeDST(t.cmds, { nome: 'TPLACA', corte: 'tajima' });
   fs.writeFileSync('/tmp/TPLACA.DST', Buffer.from(dst.bytes));
   ok(parseDxf(t.dxf).contours.length >= 6, 'TPLACA.dxf: placa + 5 furos');
+}
+
+// ---- Ajustar contorno: piques, reta, curva, mover ----
+{
+  const dens = (p, st = 0.3) => { const o = []; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / st)); for (let k = 0; k < n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } return o; };
+  const ruido = (p, a) => p.map(([x, y], i) => [x + a * Math.sin(i * 1.7), y + a * Math.cos(i * 2.3)]);
+  const P = [[0,0],[100,0],[100,15],[101,15.5],[101,16.5],[100,17],[100,40],[50.75,40],[50,39],[49.25,40],[0,40]];
+  for (const [nome, poly] of [['limpo', P], ['scanner (denso + ruído)', ruido(dens(P), 0.05)]]) {
+    const r = limparPiques(poly);
+    const qn = Math.max(...[[0,0],[100,0],[100,40],[0,40]].map((c) => Math.min(...r.poly.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])))));
+    ok(r.n === 2 && Math.abs(area(r.poly) - 4000) < 6 && qn < 0.1, `piques (${nome}): ${r.n} removidos, área ${area(r.poly).toFixed(1)}, quinas a ${qn.toFixed(2)} mm`);
+  }
+  const T = [[-40,0],[40,0],[40,10],[4,14],[4,50],[-4,50],[-4,14],[-40,10]];
+  ok(limparPiques(dens(T)).n === 0, 'junção da tira (quina de verdade) não é tratada como pique');
+  const s1 = selecionarTrecho(P, [47, 40.3], [53, 39.8]);
+  const rt = retaNoTrecho(s1.poly, s1.ia, s1.ib);
+  ok(Math.abs(area(rt) - 4001.5) < 0.01 && rt[0][0] === 0 && rt[0][1] === 0, 'reta entre 2 pontos tapa o pique e o contorno começa no mesmo lugar');
+  const cv = suavizarTrecho(s1.poly, s1.ia, s1.ib);
+  ok(Math.min(...cv.filter((p) => Math.abs(p[0] - 50) < 1.5 && p[1] > 30).map((p) => p[1])) > 39.6, 'curva suave tira quase todo o pique');
+  const g = garantirVertice(P, [100.2, 30]);
+  ok(g.poly.length === P.length + 1 && moverPontos(g.poly, [g.idx], 0.5, 0)[g.idx][0] === 100.5, 'mover ponto: cria o ponto onde tocou e move 0,5 mm');
+  const s3 = selecionarTrecho(P, [100, 14], [100, 18]);
+  const mv = moverPontos(s3.poly, indicesTrecho(s3.poly.length, s3.ia, s3.ib), -1, 0);
+  ok(Math.abs(bbox([mv]).x1 - 100) < 1e-9, 'mover trecho: a saliência anda 1 mm inteira');
+  // trechos de costura ficam no lugar quando o contorno muda
+  const r = retanguloExemplo(100, 40);
+  const pc = { ...r, contour: dens(r.contour), seam: { ...r.seam, trechos: [{ de: 0.1, ate: 0.3 }] } };
+  const novo = limparPiques(pc.contour).poly;
+  const tr = remapearPorContorno(pc, { ...pc, contour: novo });
+  const L1 = length(seamStitches(pc)[0].pts, false), L2 = length(seamStitches({ ...pc, contour: novo, seam: { ...pc.seam, trechos: tr } })[0].pts, false);
+  ok(Math.abs(L1 - L2) < 1, `trecho de costura continua do mesmo tamanho depois de editar o contorno (${L1.toFixed(1)} / ${L2.toFixed(1)} mm)`);
 }
 
 testarScanner(ok);

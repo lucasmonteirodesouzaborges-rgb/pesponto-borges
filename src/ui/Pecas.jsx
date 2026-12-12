@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { parseDxf } from '../core/dxfImport.js';
 import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
-import { DEFAULT_SEAM, seamStitches, pontosPerigosos, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos } from '../core/stitches.js';
+import { DEFAULT_SEAM, seamStitches, pontosPerigosos, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos, remapearPorContorno } from '../core/stitches.js';
+import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, apagarPonto, indicesTrecho, projetar } from '../core/editContorno.js';
 import { traseiroExemplo, retanguloExemplo, uid, centerPiece } from '../core/samples.js';
 import { Num, Sel } from './Campo.jsx';
 import Scanner from './Scanner.jsx';
 
 const dPath = (pts, closed) => pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join('L') + (closed ? 'Z' : '') : '';
 
-function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea', perigo = [] }) {
+function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea', perigo = [], realce = null, zoom = null, grande = false }) {
   const s = { ...DEFAULT_SEAM, ...peca.seam };
   const costuras = useMemo(() => { try { return seamStitches(peca); } catch { return []; } }, [peca]);
   const anel = useMemo(() => { try { return s.modo === 'dxf' ? null : anelCostura(peca); } catch { return null; } }, [peca]);
@@ -16,16 +17,16 @@ function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea', perigo = []
   const b = bbox([peca.contour]);
   const pad = 8;
   return (
-    <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}`} className={`h-64 w-full rounded-md bg-slate-50 ${onToque ? 'cursor-crosshair' : ''}`}
+    <svg viewBox={zoom ? `${zoom.cx - zoom.r} ${-zoom.cy - zoom.r * 0.7} ${zoom.r * 2} ${zoom.r * 1.4}` : `${b.x0 - pad} ${-b.y1 - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}`} className={`${grande ? 'h-[60vh]' : 'h-64'} w-full rounded-md bg-slate-50 ${onToque ? 'cursor-crosshair' : ''}`}
       onClick={(e) => { if (!onToque) return; const sv = e.currentTarget; const q = sv.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(sv.getScreenCTM().inverse()); onToque([r.x, -r.y]); }}>
       <g transform="scale(1,-1)">
         {jan.map((j, i) => <path key={i} d={dPath(j, true)} fill="none" stroke="#b45309" strokeWidth={0.3} strokeDasharray="1 1" />)}
-        <path d={dPath(peca.contour, true)} fill="#fef3c7" stroke="#92400e" strokeWidth={0.5} />
+        <path d={dPath(peca.contour, true)} fill="#fef3c7" stroke="#92400e" strokeWidth={zoom ? 1.5 : 0.5} vectorEffect={zoom ? 'non-scaling-stroke' : undefined} />
         {(peca.furos || []).map((f, i) => <path key={i} d={dPath(f, true)} fill="#fff" stroke="#92400e" strokeWidth={0.4} />)}
         {anel && <path d={dPath(anel, true)} fill="none" stroke="#94a3b8" strokeWidth={0.3} strokeDasharray="0.8 0.8" />}
         {costuras.map((c, i) => (
           <g key={i}>
-            <path d={dPath(c.stitches, false)} fill="none" stroke="#1d4ed8" strokeWidth={0.35} />
+            <path d={dPath(c.stitches, false)} fill="none" stroke="#1d4ed8" strokeWidth={zoom ? 1.2 : 0.35} vectorEffect={zoom ? 'non-scaling-stroke' : undefined} />
             {c.stitches.map(([x, y], k) => {
               const curto = k > 0 && Math.hypot(x - c.stitches[k - 1][0], y - c.stitches[k - 1][1]) > 0.05 && Math.hypot(x - c.stitches[k - 1][0], y - c.stitches[k - 1][1]) < 1.0;
               return <circle key={k} cx={x} cy={y} r={curto ? 1.1 : 0.35} fill={curto ? '#dc2626' : '#1d4ed8'} />;
@@ -35,7 +36,10 @@ function Preview({ peca, onToque, marcas = [], corMarca = '#9333ea', perigo = []
           </g>
         ))}
         {perigo.map(({ p: [x, y] }, i) => <circle key={'x' + i} cx={x} cy={y} r={1.8} fill="none" stroke="#ea580c" strokeWidth={0.7} />)}
-        {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={1.6} fill={corMarca} />)}
+        {realce?.trecho && <path d={dPath(realce.trecho, false)} fill="none" stroke="#ea580c" strokeWidth={zoom ? zoom.r / 60 : 1.2} strokeLinecap="round" />}
+        {realce?.ponto && <circle cx={realce.ponto[0]} cy={realce.ponto[1]} r={zoom ? zoom.r / 40 : 1.6} fill="none" stroke="#ea580c" strokeWidth={zoom ? zoom.r / 120 : 0.6} />}
+        {zoom && peca.contour.map(([x, y], i) => <circle key={'v' + i} cx={x} cy={y} r={zoom.r / 200} fill="#92400e" />)}
+        {marcas.map(([x, y], i) => <circle key={'m' + i} cx={x} cy={y} r={zoom ? zoom.r / 50 : 1.6} fill={corMarca} />)}
         {marcas.length === 2 && <line x1={marcas[0][0]} y1={marcas[0][1]} x2={marcas[1][0]} y2={marcas[1][1]} stroke={corMarca} strokeWidth={0.6} />}
       </g>
     </svg>
@@ -48,11 +52,16 @@ export default function Pecas({ proj, setProj, irPara }) {
   const [scan, setScan] = useState(false);
   const [alinhar, setAlinhar] = useState(null); // null | [] | [p1] (modo 2 pontos)
   const [marcar, setMarcar] = useState(null);   // null | {op:'somar'|'apagar', pts:[{p,f}]}
-  const [hist, setHist] = useState({});         // por peça: lista de trechos anteriores (para Desfazer)
+  const [hist, setHist] = useState({});         // por peça: lista de {trechos, contour} anteriores (para Desfazer)
+  const [edit, setEdit] = useState(null);       // edição de contorno: {modo, pts:[], sel}
+  const [passo, setPasso] = useState(0.1);      // passo das setas (mm)
+  const [zoom, setZoom] = useState(null);       // {cx, cy, r}
+  const [grande, setGrande] = useState(false);
+  const [optPique, setOptPique] = useState({ larguraMax: 5, fundoMax: 2.5 });
   const [ultOp, setUltOp] = useState(null);     // {pecaId, antes, op, fa, fb, arco} (para Inverter último)
   const fileRef = useRef(null);
   const peca = proj.pieces.find((p) => p.id === selId);
-  useEffect(() => { setMarcar(null); setAlinhar(null); }, [selId]);
+  useEffect(() => { setMarcar(null); setAlinhar(null); setEdit(null); setZoom(null); }, [selId]);
 
   const addPeca = (p) => { setProj({ ...proj, pieces: [...proj.pieces, p] }); setSelId(p.id); };
   const updSeam = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => {
@@ -65,9 +74,9 @@ export default function Pecas({ proj, setProj, irPara }) {
     return { ...p, seam: { ...DEFAULT_SEAM, ...p.seam, ...ch, ...extra } };
   }) });
   // troca os trechos guardando o anterior para Desfazer
+  const guardar = () => setHist({ ...hist, [selId]: [...(hist[selId] || []).slice(-59), { trechos: s.trechos || [{ de: 0, ate: 1 }], contour: peca.contour }] });
   const setTrechos = (novo, op) => {
-    const antes = s.trechos || [{ de: 0, ate: 1 }];
-    setHist({ ...hist, [selId]: [...(hist[selId] || []).slice(-29), antes] });
+    guardar();
     if (!op) setUltOp(null);
     updSeam({ trechos: novo });
   };
@@ -76,7 +85,91 @@ export default function Pecas({ proj, setProj, irPara }) {
     if (!h.length) return;
     setHist({ ...hist, [selId]: h.slice(0, -1) });
     setUltOp(null);
-    updSeam({ trechos: h[h.length - 1] });
+    const ult = h[h.length - 1];
+    if (Array.isArray(ult)) { updSeam({ trechos: ult }); return; }
+    setEdit(edit ? { ...edit, pts: [], sel: null } : null);
+    updPeca({ contour: ult.contour, seam: { ...DEFAULT_SEAM, ...peca.seam, trechos: ult.trechos } });
+  };
+  // troca o contorno: guarda para Desfazer, mantém os trechos de costura no mesmo lugar da peça
+  const setContorno = (novo, { guardarHist = true } = {}) => {
+    if (!novo || novo.length < 3) return;
+    if (guardarHist) guardar();
+    let trechos = s.trechos;
+    try { trechos = remapearPorContorno(peca, { ...peca, contour: novo }); } catch { /* mantém */ }
+    updPeca({ contour: novo, contourOriginal: peca.contourOriginal || peca.contour, seam: { ...DEFAULT_SEAM, ...peca.seam, trechos } });
+  };
+  const iniciarEdit = (modo) => { setMarcar(null); setAlinhar(null); setEdit(edit?.modo === modo ? null : { modo, pts: [], sel: null }); };
+  const toqueEdit = (p) => {
+    const pr = projetar(peca.contour, p);
+    const tolTq = zoom ? zoom.r / 8 : 6;
+    if (pr.dist > tolTq) { setMsg({ ok: false, t: 'Toque em cima da borda da peça (linha marrom).' }); return; }
+    const m = edit.modo;
+    if (m === 'ponto' || m === 'apagar') {
+      if (m === 'apagar') {
+        let iv = -1, dv = Infinity;
+        peca.contour.forEach((v, i) => { const d = Math.hypot(v[0] - p[0], v[1] - p[1]); if (d < dv) { dv = d; iv = i; } });
+        if (dv > tolTq / 2) { setMsg({ ok: false, t: 'Toque mais perto de um ponto (bolinhas marrons aparecem com o zoom).' }); return; }
+        setContorno(apagarPonto(peca.contour, iv));
+        setMsg({ ok: true, t: 'Ponto apagado: os vizinhos foram ligados por uma reta.' });
+        return;
+      }
+      const g = garantirVertice(peca.contour, pr.q, zoom ? zoom.r / 40 : 0.8);
+      if (g.poly !== peca.contour) setContorno(g.poly);
+      setEdit({ ...edit, sel: { idx: g.idx, p0: g.poly[g.idx] }, pts: [] });
+      return;
+    }
+    const pts = [...edit.pts, pr.q];
+    if (pts.length < 2) { setEdit({ ...edit, pts }); return; }
+    const sel = selecionarTrecho(peca.contour, pts[0], pts[1]);
+    if (!sel) { setEdit({ ...edit, pts: [] }); return; }
+    aplicarTrecho(m, sel, pts, false);
+  };
+  const aplicarTrecho = (m, sel, pts, outro, base = peca.contour) => {
+    if (m === 'reta') setContorno(retaNoTrecho(sel.poly, sel.ia, sel.ib), { guardarHist: !outro });
+    else if (m === 'curva') setContorno(suavizarTrecho(sel.poly, sel.ia, sel.ib), { guardarHist: !outro });
+    else if (m === 'trecho') { setContorno(sel.poly, { guardarHist: !outro }); }
+    setEdit({ ...edit, pts: [], sel: m === 'trecho' ? { ia: sel.ia, ib: sel.ib } : null, ult: { m, pts, outro, base } });
+    if (m !== 'trecho') setMsg({ ok: true, t: (m === 'reta' ? 'Trecho trocado por uma reta.' : 'Trecho suavizado.') + ' Pegou o lado errado da peça? "Outro lado". Errou? "Desfazer".' });
+  };
+  const outroLado = () => {
+    const u = edit?.ult;
+    if (!u) return;
+    const sel = selecionarTrecho(u.base, u.pts[0], u.pts[1], !u.outro);
+    if (!sel) return;
+    if (u.m === 'trecho') { updPeca({ contour: sel.poly }); setEdit({ ...edit, sel: { ia: sel.ia, ib: sel.ib }, ult: { ...u, outro: !u.outro } }); return; }
+    // refaz a partir do contorno de antes
+    const novo = u.m === 'reta' ? retaNoTrecho(sel.poly, sel.ia, sel.ib) : suavizarTrecho(sel.poly, sel.ia, sel.ib);
+    let trechos = s.trechos;
+    try { trechos = remapearPorContorno({ ...peca, contour: u.base }, { ...peca, contour: novo }); } catch { /* mantém */ }
+    updPeca({ contour: novo, seam: { ...DEFAULT_SEAM, ...peca.seam, trechos } });
+    setEdit({ ...edit, ult: { ...u, outro: !u.outro } });
+  };
+  const seta = (dx, dy) => {
+    const sl = edit?.sel;
+    if (!sl) return;
+    const idx = sl.idx !== undefined ? [sl.idx] : indicesTrecho(peca.contour.length, sl.ia, sl.ib);
+    setContorno(moverPontos(peca.contour, idx, dx * passo, dy * passo));
+  };
+  const rodarPiques = () => {
+    const r = limparPiques(peca.contour, optPique);
+    if (!r.n) { setMsg({ ok: true, t: 'Nenhum pique encontrado com essas medidas. Se ainda houver algum, aumente o "Tamanho máximo" ou use "Reta entre 2 pontos" nele.' }); return; }
+    setContorno(r.poly);
+    setMsg({ ok: true, t: `${r.n} pique(s) removido(s). Confira no desenho (use o zoom). Se tirou algo que não era pique, "Desfazer".` });
+  };
+  const centroZoom = () => {
+    const sl = edit?.sel, c = peca.contour;
+    if (sl?.idx !== undefined) return c[sl.idx];
+    if (sl?.ia !== undefined) return c[sl.ia];
+    if (edit?.pts?.length) return edit.pts[0];
+    const b = bbox([c]); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  };
+  const mudarZoom = (f) => {
+    const b = bbox([peca.contour]);
+    const r0 = Math.max(b.w, b.h) * 0.6;
+    const r = Math.max(2, Math.min(r0, (zoom?.r || r0) / f));
+    if (r >= r0 - 1e-6) { setZoom(null); return; }
+    const [cx, cy] = zoom && f > 1 && !edit?.sel ? [zoom.cx, zoom.cy] : centroZoom();
+    setZoom({ cx, cy, r });
   };
   const iniciarModo = (op) => { setAlinhar(null); setMarcar(marcar?.op === op ? null : { op, pts: [] }); };
   const updPeca = (ch) => setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id === selId ? { ...p, ...ch } : p)) });
@@ -203,7 +296,30 @@ export default function Pecas({ proj, setProj, irPara }) {
                 <span className="text-sm text-slate-500">{bbox([peca.contour]).w.toFixed(1)} × {bbox([peca.contour]).h.toFixed(1)} mm</span>
                 <button className="btn text-red-700" onClick={remover}>Remover</button>
               </div>
-              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : null} marcas={alinhar || (marcar?.pts || []).map((m) => m.p)} corMarca={!alinhar && marcar?.op === 'apagar' ? '#dc2626' : '#9333ea'} perigo={perigo} />
+              <div className="relative">
+              <Preview peca={peca} onToque={alinhar ? toque : marcar ? toqueTrecho : edit ? toqueEdit : (zoom ? (p) => setZoom({ ...zoom, cx: p[0], cy: p[1] }) : null)}
+                marcas={alinhar || (marcar?.pts || []).map((m) => m.p).concat(edit?.pts || [])} corMarca={!alinhar && marcar?.op === 'apagar' ? '#dc2626' : '#9333ea'} perigo={perigo}
+                zoom={zoom} grande={grande}
+                realce={edit?.sel?.idx !== undefined ? { ponto: peca.contour[edit.sel.idx] } : edit?.sel?.ia !== undefined ? { trecho: indicesTrecho(peca.contour.length, edit.sel.ia, edit.sel.ib).map((k) => peca.contour[k]) } : null} />
+              {edit?.sel && <div className="absolute bottom-2 right-2 rounded-lg border border-orange-300 bg-white/90 p-2 shadow">
+                <div className="mb-1 text-center text-xs font-semibold text-orange-800">{edit.sel.idx !== undefined ? 'Mover ponto' : 'Mover trecho'}</div>
+                <div className="grid grid-cols-3 gap-1">
+                  <span /><button className="btn" onClick={() => seta(0, 1)}>↑</button><span />
+                  <button className="btn" onClick={() => seta(-1, 0)}>←</button><span className="self-center text-center text-xs">{String(passo).replace('.', ',')} mm</span><button className="btn" onClick={() => seta(1, 0)}>→</button>
+                  <span /><button className="btn" onClick={() => seta(0, -1)}>↓</button><span />
+                </div>
+                <div className="mt-1 flex items-center justify-center gap-1 text-xs">passo{[0.1, 0.5, 1].map((v) => <button key={v} className={passo === v ? 'btn-p px-2 py-0.5' : 'btn px-2 py-0.5'} onClick={() => setPasso(v)}>{String(v).replace('.', ',')}</button>)}</div>
+                <button className="btn mt-1 w-full" onClick={() => setEdit({ ...edit, sel: null })}>Concluir</button>
+              </div>}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold">Zoom:</span>
+                <button className="btn" onClick={() => mudarZoom(2)}>＋</button>
+                <button className="btn" onClick={() => mudarZoom(0.5)}>－</button>
+                <button className="btn" onClick={() => setZoom(null)}>Ver tudo</button>
+                <button className="btn" onClick={() => setGrande(!grande)}>{grande ? 'Tela normal' : 'Tela grande'}</button>
+                {zoom && !edit && !marcar && !alinhar && <span className="text-xs text-slate-500">Toque no desenho para centralizar ali.</span>}
+              </div>
               {perigo.length > 0 && <div className="mt-2 rounded border border-orange-300 bg-orange-50 p-2 text-sm text-orange-900">
                 <b>Agulha pode bater no gabarito:</b> {perigo.length} ponto(s) {Math.min(...perigo.map((q) => q.d)) < 0 ? 'FORA da peça' : `a menos de ${folgaAg} mm da borda`} (círculos laranja). O DST fica bloqueado até corrigir. Como resolver: aumente a "Distância da borda", diminua os pontos ou o comprimento do arremate, ou apague a costura nesse ponto.
               </div>}
@@ -223,6 +339,29 @@ export default function Pecas({ proj, setProj, irPara }) {
                 ? 'Toque na borda onde começa a parte SEM costura e depois onde ela termina. Apaga o caminho mais curto entre os dois toques (se pegar o lado errado, "Inverter último").'
                 : 'Toque na borda onde a costura começa e depois onde termina. Pode tocar em cima da linha cinza tracejada (onde hoje não tem costura).'}</div>}
               {alinhar && <div className="mt-1 text-xs text-purple-800">Toque em dois pontos de uma borda que deveria ficar reta (deitada ou em pé). A peça gira para essa borda ficar alinhada.</div>}
+              {s.modo !== 'dxf' && <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2">
+                <div className="text-sm font-semibold">Ajustar contorno <span className="font-normal text-slate-600">(piques, retas, pontos — a costura e a janela do gabarito acompanham)</span></div>
+                <div className="mt-2 flex flex-wrap items-end gap-2 text-sm">
+                  <button className="btn-p" onClick={rodarPiques}>Limpar piques automático</button>
+                  <label className="flex items-center gap-1 text-xs">Tamanho máx. (mm)<input type="number" step="0.5" min="1" className="w-16 rounded border px-1 py-1" value={optPique.larguraMax} onChange={(e) => setOptPique({ ...optPique, larguraMax: +e.target.value || 5 })} /></label>
+                  <label className="flex items-center gap-1 text-xs">Fundo máx. (mm)<input type="number" step="0.5" min="0.5" className="w-16 rounded border px-1 py-1" value={optPique.fundoMax} onChange={(e) => setOptPique({ ...optPique, fundoMax: +e.target.value || 2.5 })} /></label>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                  {[['reta', 'Reta entre 2 pontos'], ['curva', 'Curva suave entre 2 pontos'], ['ponto', 'Mover ponto'], ['trecho', 'Mover trecho'], ['apagar', 'Apagar ponto']].map(([k, t]) => (
+                    <button key={k} className={edit?.modo === k ? 'btn-p' : 'btn'} onClick={() => iniciarEdit(k)}>{t}</button>
+                  ))}
+                  <button className="btn" disabled={!edit?.ult} style={!edit?.ult ? { opacity: 0.4 } : null} onClick={outroLado}>⇄ Outro lado</button>
+                  <button className="btn" disabled={!podeDesfazer} style={!podeDesfazer ? { opacity: 0.4 } : null} onClick={desfazer}>↶ Desfazer</button>
+                  {peca.contourOriginal && <button className="btn" onClick={() => { setContorno(peca.contourOriginal); setEdit(null); }}>Voltar ao original</button>}
+                </div>
+                {edit && <div className="mt-1 text-xs text-amber-900">{{
+                  reta: 'Toque na borda ANTES do pique e depois DEPOIS dele. O pedaço entre os dois toques vira uma reta.',
+                  curva: 'Para pique em borda curva: toque antes e depois. O pedaço vira uma curva suave, acompanhando a borda.',
+                  ponto: 'Toque na borda: o ponto fica marcado em laranja. Mova com as setas. Toque em outro lugar para escolher outro ponto.',
+                  trecho: 'Toque no início e no fim do trecho. Ele fica em laranja e anda inteiro com as setas (os vizinhos esticam).',
+                  apagar: 'Use o zoom e toque numa bolinha marrom (ponto do contorno). Ela some e os vizinhos são ligados por reta.',
+                }[edit.modo]}</div>}
+              </div>}
               <div className="mt-1 text-xs text-slate-500">Amarelo = peça · tracejado marrom = janela do gabarito · azul = pontos · verde = início · vermelho grande = fim · bolinha vermelha = ponto curto demais (menos de 1 mm)</div>
             </div>
             <div className="card grid gap-3 sm:grid-cols-2">
