@@ -1,6 +1,6 @@
 {
   "name": "pesponto-borges-site",
-  "version": "2.1.0",
+  "version": "15.0.0",
   "private": true,
   "main": "server.js",
   "scripts": { "start": "node server.js", "build": "echo site ja pronto" },

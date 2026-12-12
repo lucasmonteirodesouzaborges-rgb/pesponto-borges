@@ -99,7 +99,7 @@ export default function Exportar({ proj, setProj, programa }) {
         {programa.avisos?.length > 0 && <ul className="rounded-md bg-red-50 p-2 text-sm text-red-800">{programa.avisos.map((a, i) => <li key={i}>⚠ {a}</li>)}</ul>}
         <button className="btn-p w-full" disabled={!pronto} onClick={baixarPacote} style={{ opacity: pronto ? 1 : 0.5 }}>Baixar TUDO ({num}.zip): programa na pasta dh_pat + gabarito + prova</button>
         <button className="btn w-full" disabled={!pronto} onClick={baixarDST} style={{ opacity: pronto ? 1 : 0.5 }}>Só o programa {num}.DST</button>
-        {!pronto && <div className="text-sm text-red-700">Resolva os avisos (peças fora da área ou encostadas) antes de exportar.</div>}
+        {!pronto && <div className="text-sm text-red-700">{!(programa.stats?.pecas > 0) ? (proj.layout.length ? 'As peças da mesa não têm nenhum trecho de costura. Marque a costura em Peças e costura.' : 'Coloque pelo menos uma peça na Mesa (aba 1) para gerar o programa.') : 'Resolva os avisos em vermelho acima (peça fora da área, encostada em outra ou ponto perto da borda) antes de exportar.'}</div>}
       </div>
       <div className="card space-y-3">
         <div className="font-semibold">Gabarito para corte</div>
@@ -124,6 +124,7 @@ export default function Exportar({ proj, setProj, programa }) {
       </div>
       <div className="card space-y-3 lg:col-span-2">
         <div className="font-semibold">Ajuste do encaixe (janela apertada ou folgada)</div>
+        <div className="text-sm">Os botões abaixo mudam a folga de <b>todas as peças que estão na mesa</b> (mesmo couro, mesma chapa). Para uma peça só, mude a folga dela em Peças e costura.</div>
         <div className="text-sm">Folga atual da janela: <b>{folgas.length ? folgas.map((f) => fmt(+f)).join(' / ') : fmt(folgaProva)} mm</b> <span className="text-slate-500">(0 = janela do tamanho exato da peça; + = maior; − = menor)</span></div>
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn" onClick={() => mudarFolga(passoProva)}>Ficou APERTADO: abrir {String(passoProva).replace('.', ',')} mm</button>

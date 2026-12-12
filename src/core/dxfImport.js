@@ -115,6 +115,56 @@ function chain(segs, tol = 0.1) {
   return { closed, open: rest };
 }
 
+// Pontos de uma entidade, no sistema do desenho (sem escala de unidade). null = não é linha de desenho.
+function entityPts(e, warn) {
+  let pts = null, isClosed = false;
+  // desenho espelhado no CAD: a entidade fica com o eixo Z invertido (-1) e o X sai trocado de lado
+  const espelho = (e.extrusionDirectionZ ?? e.extrusionDirection?.z ?? 1) < 0;
+  switch (e.type) {
+    case 'LWPOLYLINE': case 'POLYLINE':
+      if (!e.vertices?.length) break;
+      isClosed = !!e.shape || (e.vertices.length > 2 && dist([e.vertices[0].x, e.vertices[0].y], [e.vertices.at(-1).x, e.vertices.at(-1).y]) < 1e-6);
+      pts = polyFromVertices(e.vertices, !!e.shape);
+      break;
+    case 'LINE': pts = e.vertices.map((v) => [v.x, v.y]); break;
+    case 'ARC': pts = arcPts(e.center.x, e.center.y, e.radius, e.startAngle, e.endAngle, true); break;
+    case 'CIRCLE': pts = arcPts(e.center.x, e.center.y, e.radius, 0, Math.PI * 2, true); pts.pop(); isClosed = true; break;
+    case 'SPLINE': pts = splinePts(e); isClosed = !!e.closed; break;
+    case 'ELLIPSE': pts = ellipsePts(e); break;
+    default: if (!['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'HATCH', 'INSERT', 'ATTDEF', 'ATTRIB'].includes(e.type)) warn.push(e.type);
+  }
+  if (pts && espelho && e.type !== 'LINE') pts = pts.map(([x, y]) => [-x, y]);
+  return pts ? { pts, isClosed } : null;
+}
+
+// Desmonta os BLOCOS (desenho agrupado / INSERT): devolve as entidades com a posição, escala e giro aplicados
+function explodir(entities, blocks, warn, nivel = 0, tf = null) {
+  const out = [];
+  for (const e of entities || []) {
+    if (e.type !== 'INSERT') { out.push({ e, tf }); continue; }
+    const b = blocks?.[e.name];
+    if (!b || nivel > 8) { warn.push(`bloco "${e.name}" não encontrado`); continue; }
+    const sx = e.xScale ?? 1, sy = e.yScale ?? 1, r = ((e.rotation || 0) * Math.PI) / 180;
+    const bx = b.position?.x || 0, by = b.position?.y || 0, px = e.position?.x || 0, py = e.position?.y || 0;
+    const espelho = (e.extrusionDirection?.z ?? 1) < 0;
+    const c = Math.cos(r), sn = Math.sin(r);
+    const mine = ([x, y]) => {
+      const lx = (x - bx) * sx, ly = (y - by) * sy;
+      let X = px + lx * c - ly * sn; const Y = py + lx * sn + ly * c;
+      if (espelho) X = -X;
+      return [X, Y];
+    };
+    const comp = tf ? (p) => tf(mine(p)) : mine;
+    const cols = Math.max(1, e.columnCount || 1), rows = Math.max(1, e.rowCount || 1);
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      const ox = i * (e.columnSpacing || 0), oy = j * (e.rowSpacing || 0);
+      const t = (ox || oy) ? (p) => comp([p[0] + ox / (sx || 1), p[1] + oy / (sy || 1)]) : comp;
+      out.push(...explodir(b.entities, blocks, warn, nivel + 1, t).map((q) => ({ ...q, layer: q.layer || (q.e.layer === '0' ? e.layer : undefined) })));
+    }
+  }
+  return out;
+}
+
 export function parseDxf(text) {
   const dxf = new DxfParser().parseSync(text);
   const units = dxf.header?.$INSUNITS;
@@ -122,25 +172,16 @@ export function parseDxf(text) {
   const buckets = { contour: [], seam: [] };
   const closedDirect = { contour: [], seam: [] };
   const warn = [];
-  for (const e of dxf.entities || []) {
-    const kind = SEAM_LAYER.test(e.layer || '') ? 'seam' : 'contour';
-    let pts = null, isClosed = false;
-    switch (e.type) {
-      case 'LWPOLYLINE': case 'POLYLINE':
-        if (!e.vertices?.length) break;
-        isClosed = !!e.shape || (e.vertices.length > 2 && dist([e.vertices[0].x, e.vertices[0].y], [e.vertices.at(-1).x, e.vertices.at(-1).y]) < 1e-6);
-        pts = polyFromVertices(e.vertices, !!e.shape);
-        break;
-      case 'LINE': pts = e.vertices.map((v) => [v.x, v.y]); break;
-      case 'ARC': pts = arcPts(e.center.x, e.center.y, e.radius, e.startAngle, e.endAngle, true); break;
-      case 'CIRCLE': pts = arcPts(e.center.x, e.center.y, e.radius, 0, Math.PI * 2, true); pts.pop(); isClosed = true; break;
-      case 'SPLINE': pts = splinePts(e); isClosed = !!e.closed; break;
-      case 'ELLIPSE': pts = ellipsePts(e); break;
-      default: if (!['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'HATCH', 'INSERT'].includes(e.type)) warn.push(e.type);
-    }
-    if (!pts || pts.length < 2) continue;
+  const itens = explodir(dxf.entities, dxf.blocks, warn);
+  const deBloco = itens.filter((q) => q.tf).length;
+  for (const { e, tf, layer } of itens) {
+    if (e.inPaperSpace) continue;
+    const kind = SEAM_LAYER.test(layer || e.layer || '') ? 'seam' : 'contour';
+    const r = entityPts(e, warn);
+    if (!r || r.pts.length < 2) continue;
+    let pts = tf ? r.pts.map(tf) : r.pts;
     pts = pts.map(([x, y]) => [x * k, y * k]);
-    if (isClosed) closedDirect[kind].push(clean(pts)); else buckets[kind].push(pts);
+    if (r.isClosed) closedDirect[kind].push(clean(pts)); else buckets[kind].push(pts);
   }
   const c = chain(buckets.contour);
   const s = chain(buckets.seam);
@@ -149,5 +190,15 @@ export function parseDxf(text) {
     .concat(s.closed.map((p) => ({ pts: p, closed: true })))
     .concat(s.open.map((p) => ({ pts: p, closed: false })));
   if (c.open.length) warn.push(`${c.open.length} linha(s) do contorno não fecham (pontas soltas). Feche o desenho no CAD.`);
-  return { contours, seams, units: units ?? 'não informado', warn: [...new Set(warn)] };
+  const unidadeNome = { 1: 'polegada', 2: 'pé', 4: 'mm', 5: 'cm', 6: 'metro' }[units];
+  return { contours, seams, units: unidadeNome || (units ? `código ${units}` : 'não informado'), semUnidade: !UNIT_MM[units], deBloco, warn: [...new Set(warn)] };
+}
+
+// Medida suspeita: a peça importada é pequena ou grande demais para ser uma peça de verdade
+// devolve null ou { motivo, sugestoes: [{fator, rotulo}] }
+export function medidaSuspeita(w, h, areaX = 350, areaY = 200) {
+  const maior = Math.max(w, h);
+  if (maior < 8) return { motivo: `A peça ficou com só ${maior.toFixed(1)} mm. O desenho provavelmente está em polegada ou centímetro.`, sugestoes: [{ fator: 25.4, rotulo: 'Estava em polegada (×25,4)' }, { fator: 10, rotulo: 'Estava em cm (×10)' }] };
+  if (w > areaX * 1.5 || h > areaY * 1.5) return { motivo: `A peça ficou com ${w.toFixed(0)} × ${h.toFixed(0)} mm, maior que a área da máquina. O desenho provavelmente está em outra unidade.`, sugestoes: [{ fator: 1 / 25.4, rotulo: 'O arquivo dizia polegada, mas era mm (÷25,4)' }, { fator: 0.1, rotulo: 'Ficou 10× grande (÷10)' }] };
+  return null;
 }

@@ -169,7 +169,7 @@ export default function Mesa({ proj, setProj, programa, irPara }) {
           <button className="btn" onClick={() => adicionar(false)}>+ 1 peça</button>
           <button className="btn" onClick={preencher} title="Coloca o máximo de pares que cabem na área">Encher a área</button>
           <button className="btn" onClick={() => organizar()}>Organizar automático</button>
-          <button className="btn" onClick={() => { setProj({ ...proj, layout: [] }); setSel(null); }}>Limpar mesa</button>
+          <button className="btn" onClick={() => { if (proj.layout.length && !confirm(`Tirar as ${proj.layout.length} peça(s) da mesa? As peças continuam cadastradas em Peças e costura; só as posições se perdem.`)) return; setProj({ ...proj, layout: [] }); setSel(null); }}>Limpar mesa</button>
         </div>
         <svg viewBox={`0 0 ${W + 70} ${H + 10}`} className="w-full touch-none select-none rounded-md bg-white" onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} onPointerDown={() => setSel(null)}>
           <g ref={gRef} transform={`translate(${PAD}, ${PAD + m.areaY}) scale(1,-1)`}>

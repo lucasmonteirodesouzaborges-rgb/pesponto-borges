@@ -16,6 +16,7 @@ import { criarZip } from '../src/core/zip.js';
 import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, indicesTrecho } from '../src/core/editContorno.js';
 import { remapearPorContorno } from '../src/core/stitches.js';
 import { placaDaMaquina, areaUtil } from '../src/core/program.js';
+import { testarV15 } from './v15_test.js';
 
 let falhas = 0;
 const ok = (c, msg) => { console.log((c ? 'OK   ' : 'FALHA') + ' ' + msg); if (!c) falhas++; };
@@ -73,7 +74,7 @@ try {
   ok(r.startsWith('IGUAL'), 'DST relido pelo pyembroidery: ' + r);
   const r2 = execFileSync('python3', ['-I', 'tests/check_tests.py', 'tests/out']).toString().trim();
   ok(!r2.includes('ERRO'), 'arquivos de teste da máquina:\n' + r2);
-} catch (e) { ok(false, 'verificação python: ' + e.message); }
+} catch (e) { ok(false, 'verificação python: ' + (String(e.stderr || e.message).includes('pyembroidery') ? 'falta a biblioteca pyembroidery. Instale com: pip install pyembroidery' : e.message)); }
 
 // 4. DXF: exporta e relê
 const dxf = writeDXF({ linhas: { JANELA: [{ pts: ret.contour, closed: true }], COSTURA: [{ pts: s1.pts, closed: true }] } });
@@ -165,7 +166,7 @@ ok(back.contours.length === 1 && back.seams.length === 1, `DXF relido: ${back.co
   const fora = gerarGabarito({ ...proj, layout: [{ ...proj.layout[0], x: 60 }] }, { camadas: 1 });
   ok(fora.avisos.some((a) => a.includes('borda da placa')), 'peça fora da placa: avisa');
   const t = testePosicaoPlaca(M);
-  ok(t.alvos.length === 5 && t.cmds.filter((c) => c.t === 'stitch').length === 5, 'teste de posição: 5 alvos, 5 descidas da agulha');
+  ok(t.alvos.length === 5 && t.cmds.filter((c) => c.t === 'stitch').length === 10 && t.cmds.filter((c) => c.t === 'stitch').every((c, i, a) => i % 2 === 0 || Math.hypot(c.x - a[i - 1].x, c.y - a[i - 1].y) > 0.25), 'teste de posição: 5 alvos, 2 descidas de agulha de verdade em cada (sem ponto de tamanho zero)');
   const dst = writeDST(t.cmds, { nome: 'TPLACA', corte: 'tajima' });
   fs.writeFileSync('/tmp/TPLACA.DST', Buffer.from(dst.bytes));
   ok(parseDxf(t.dxf).contours.length >= 6, 'TPLACA.dxf: placa + 5 furos');
@@ -253,6 +254,8 @@ testarScanner(ok);
   ok(erro.includes('Policarbonato'), 'bloqueia policarbonato no laser');
   fs.writeFileSync('tests/out/gabarito.dxf', g.dxf);
 }
+
+await testarV15(ok);
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTODOS OS TESTES PASSARAM');
 process.exit(falhas ? 1 : 0);

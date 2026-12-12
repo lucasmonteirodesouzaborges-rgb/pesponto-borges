@@ -120,7 +120,7 @@ function Assistente({ m, set, fechar }) {
           <li>Origem: {{ 'centro-frente': 'meio da frente', 'esq-frente': 'canto esquerdo da frente', centro: 'centro', 'esq-fundo': 'canto esquerdo do fundo', outro: `${m.origemX} mm da esquerda, ${m.origemY} mm da frente` }[r.origem]}</li>
           {r.calc ? <li>Calcador {r.calc} mm → margem até o limite da área {Math.round((parseFloat(r.calc) / 2 + 1) * 10) / 10} mm</li> : null}
         </ul>
-        <p className="pt-1 text-slate-600">Depois de salvar, baixe de novo o T1CORTE pela aba Exportar de um projeto de teste e confirme que sai certo.</p>
+        <p className="pt-1 text-slate-600">Depois de salvar, coloque o retângulo de exemplo (100 × 40) na Mesa, exporte pela aba Exportar e costure num retalho: confira o sentido, a medida e o corte de linha antes de usar em produção.</p>
       </div>}
 
       <div className="flex flex-wrap gap-2 pt-2">

@@ -240,7 +240,8 @@ export function testePosicaoPlaca(machine) {
   const cmds = [];
   alvos.forEach(([x, y]) => {
     const rx = x - pl.agulhaX, ry = y - pl.agulhaY;
-    cmds.push({ t: 'jump', x: rx, y: ry }, { t: 'stitch', x: rx, y: ry }, { t: 'trim' });
+    // 2 pontos de 0,3 mm (vai e volta): ponto de tamanho zero pode ser ignorado pelo painel e a agulha não desce
+    cmds.push({ t: 'jump', x: rx, y: ry }, { t: 'stitch', x: rx + 0.3, y: ry }, { t: 'stitch', x: rx, y: ry }, { t: 'trim' });
   });
   cmds.push({ t: 'jump', x: 0, y: 0 }, { t: 'end' });
   return { dxf, cmds, alvos };

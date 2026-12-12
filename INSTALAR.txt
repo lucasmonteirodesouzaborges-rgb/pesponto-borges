@@ -1,8 +1,14 @@
 PESPONTO BORGES - COMO PUBLICAR NA HOSTINGER
 =============================================
 
-O sistema é um site comum (só arquivos). NÃO precisa de Node.js nem de banco de dados.
+O sistema é um site comum (só arquivos). NÃO precisa de banco de dados.
 Os dados de cada usuário ficam no navegador do próprio computador.
+
+A branch "publicado" funciona dos DOIS jeitos na Hostinger:
+ - como site comum (subdomínio normal): a Hostinger abre o index.html e ignora o server.js;
+ - como aplicativo Node.js (hPanel > Node.js, preset Express): ela roda o server.js, que só
+   entrega os mesmos arquivos. Para conferir a versão no ar: abra  /api/status  no endereço.
+Use o jeito que já está configurado; não precisa trocar.
 
 OPÇÃO A - PUBLICAÇÃO AUTOMÁTICA PELO GITHUB (recomendada, faz uma vez só)
 ------------------------------------------------------------------------

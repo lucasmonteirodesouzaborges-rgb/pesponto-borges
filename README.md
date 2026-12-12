@@ -11,10 +11,10 @@ Gera programas de costura (DST) e o desenho do gabarito (DXF) para máquinas de 
 ```
 npm install
 npm run dev      # abre em http://localhost:5173
-npm test         # testes do núcleo (precisa de python3 + pyembroidery para conferir o DST)
+npm test         # testes do núcleo (precisa de python3 e: pip install pyembroidery)
 npm run build    # gera a pasta dist/ (site estático)
 ```
 
-A branch `publicado` contém só o site pronto (conteúdo de `dist/`), para a Hostinger publicar direto.
+A branch `publicado` contém só o site pronto (conteúdo de `dist/` + `server.js`), para a Hostinger publicar direto. Para atualizar: `scripts/publicar.sh ../pub` (roda os testes, gera o site, mostra o que vai subir e pede confirmação). A versão vem só de `VERSAO_APP` em `src/store.js`.
 
 Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST conferido contra o pyembroidery (MIT).

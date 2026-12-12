@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { parseDxf } from '../core/dxfImport.js';
+import { parseDxf, medidaSuspeita } from '../core/dxfImport.js';
 import { area, bbox, offsetPolygon, girarPts, anguloEndireitar } from '../core/geom.js';
 import { DEFAULT_SEAM, seamStitches, pontosPerigosos, anelCostura, fracaoNoAnel, editarTrechos, arcoCurto, voltaInteira, remapearTrechos, remapearPorContorno } from '../core/stitches.js';
 import { limparPiques, selecionarTrecho, retaNoTrecho, suavizarTrecho, moverPontos, garantirVertice, apagarPonto, indicesTrecho, projetar } from '../core/editContorno.js';
@@ -187,11 +187,20 @@ export default function Pecas({ proj, setProj, irPara }) {
       const furos = c.extra.slice(0, ordem.length - 1).map((q) => q.pts);
       const dxfSeams = c.extra.slice(ordem.length - 1);
       const b = bbox([c.contour]);
-      addPeca({ id: uid('p'), nome: f.name.replace(/\.dxf$/i, ''), contour: c.contour, furos, dxfSeams, seam: { modo: dxfSeams.length ? 'dxf' : 'auto' } });
-      setMsg({ ok: true, t: `Peça importada: ${b.w.toFixed(1)} × ${b.h.toFixed(1)} mm. Unidade do desenho: ${r.units === 'não informado' ? 'não informada (considerei mm)' : r.units}. Confira a medida com a peça real.` + (dxfSeams.length ? ` Achei ${dxfSeams.length} linha(s) de costura na camada COSTURA.` : '') + (r.warn.length ? ' Avisos: ' + r.warn.join('; ') : '') });
+      const id = uid('p');
+      addPeca({ id, nome: f.name.replace(/\.dxf$/i, ''), contour: c.contour, furos, dxfSeams, seam: { modo: dxfSeams.length ? 'dxf' : 'auto' } });
+      const susp = medidaSuspeita(b.w, b.h, proj.machine.areaX, proj.machine.areaY);
+      setMsg({ ok: !susp, escala: susp ? { id, sugestoes: susp.sugestoes } : null, t: (susp ? `⚠ ${susp.motivo} ` : '') + `Peça importada: ${b.w.toFixed(1)} × ${b.h.toFixed(1)} mm. Unidade do desenho: ${r.semUnidade ? 'não informada no arquivo (considerei mm)' : r.units}. Confira a medida com a peça real.` + (r.deBloco ? ` O desenho estava agrupado em bloco: desmontei sozinho.` : '') + (ordem.length > 1 ? ` ${ordem.length - 1} contorno(s) menor(es) dentro da peça viraram furos.` : '') + (dxfSeams.length ? ` Achei ${dxfSeams.length} linha(s) de costura na camada COSTURA.` : '') + (r.warn.length ? ' Avisos: ' + r.warn.join('; ') : '') });
     } catch (err) { setMsg({ ok: false, t: 'Não consegui ler o DXF: ' + err.message }); }
   };
 
+  // muda a escala da peça (desenho que veio em polegada/cm)
+  const escalarPeca = (id, k) => {
+    const e = (pts) => pts.map(([x, y]) => [x * k, y * k]);
+    setProj({ ...proj, pieces: proj.pieces.map((p) => (p.id !== id ? p : { ...p, contour: e(p.contour), furos: (p.furos || []).map(e), dxfSeams: (p.dxfSeams || []).map((q) => ({ ...q, pts: e(q.pts) })) })) });
+    const pc = proj.pieces.find((p) => p.id === id);
+    if (pc) { const b = bbox([pc.contour]); setMsg({ ok: true, t: `Escala corrigida: agora a peça tem ${(b.w * k).toFixed(1)} × ${(b.h * k).toFixed(1)} mm. Confira com a peça real.` }); }
+  };
   // gira a peça de verdade (contorno, furos e linhas de costura do DXF) e centraliza de novo
   const girarPeca = (graus) => {
     if (!graus) return;
@@ -303,7 +312,8 @@ export default function Pecas({ proj, setProj, irPara }) {
 
       <section className="space-y-3">
         {scan && <Scanner onFechar={() => setScan(false)} onUsar={(p) => { addPeca(p); setScan(false); setMsg({ ok: true, t: `Peça "${p.nome}" lida do scanner. Confira a medida mostrada com a peça real antes de cortar o gabarito.` }); }} />}
-        {msg && <div className={`rounded-md p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-900' : 'bg-red-50 text-red-800'}`}>{msg.t}</div>}
+        {msg && <div className={`rounded-md p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-900' : 'bg-red-50 text-red-800'}`}>{msg.t}
+          {msg.escala && <div className="mt-2 flex flex-wrap gap-2">{msg.escala.sugestoes.map((q) => <button key={q.rotulo} className="btn" onClick={() => escalarPeca(msg.escala.id, q.fator)}>{q.rotulo}</button>)}</div>}</div>}
         {!peca ? <div className="card text-slate-600">Escolha ou adicione uma peça.</div> : (
           <>
             <div className="card">
