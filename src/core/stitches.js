@@ -240,6 +240,19 @@ function distBorda(poly, p) {
   }
   return m;
 }
+// Bordas que a agulha precisa respeitar (no sistema da peça): janela (a menor entre peça e janela) e furos
+export function limitesAgulha(piece) {
+  const s = { ...DEFAULT_SEAM, ...piece.seam };
+  const jans = offsetPolygon(piece.contour, Math.min(0, s.folgaJanela || 0));
+  const jan = jans.length ? jans.reduce((m, q) => (Math.abs(area(q)) > Math.abs(area(m)) ? q : m)) : piece.contour;
+  return { jan, furos: piece.furos || [] };
+}
+// distância do ponto até a borda que vale (negativo = fora da peça ou dentro de um furo)
+export function folgaDoPonto({ jan, furos }, p) {
+  let d = dentro(jan, p) ? distBorda(jan, p) : -distBorda(jan, p);
+  for (const f of furos) { const df = dentro(f, p) ? -distBorda(f, p) : distBorda(f, p); d = Math.min(d, df); }
+  return d;
+}
 // devolve [{p, d}] dos pontos perigosos (d negativo = fora da peça)
 export function pontosPerigosos(piece, folga = 0.8) {
   const s = { ...DEFAULT_SEAM, ...piece.seam };

@@ -64,7 +64,7 @@ export default function Exportar({ proj, setProj, programa }) {
     if (gab.dxf) arqs.push({ nome: nomeDxf, dados: gab.dxf });
     try { if (pecaProva) arqs.push({ nome: `PROVA_${num}_${opc.corte}.dxf`, dados: gerarProva(proj, pecaProva, opc, passoProva).dxf }); } catch { /* sem peça */ }
     arqs.push({ nome: `${num}_ficha.html`, dados: fichaHTML(proj, programa, opc, VERSAO_APP, ajustes, alcance) });
-    arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. ${num}_ficha.html: ficha para imprimir (abra no navegador) e guardar junto do gabarito.\r\n5. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
+    arqs.push({ nome: 'LEIA-ME.txt', dados: `Programa ${num} - ${proj.nome || ''}\r\n\r\n1. Copie a pasta dh_pat inteira para a raiz do pendrive. Se o painel nao mostrar o programa, copie tambem o ${num}.DST solto na raiz do pendrive.\r\n2. No painel: carregue o ${num}.DST com o carro na origem.\r\n3. ${nomeDxf}: gabarito para cortar (${opc.corte}, ${opc.material}).\r\n4. ${num}_ficha.html: ficha para imprimir (abra no navegador) e guardar junto do gabarito.\r\n5. PROVA_...dxf: 3 janelas (folga ${fmt(folgaProva - passoProva)} / ${fmt(folgaProva)} / ${fmt(folgaProva + passoProva)} mm) para testar o encaixe antes do acrilico.\r\n` });
     baixar(`${num}_${nomeSeguro(proj.nome)}.zip`, criarZip(arqs), 'application/zip');
     registrarNumero(num, proj.nome);
   };
@@ -126,9 +126,9 @@ export default function Exportar({ proj, setProj, programa }) {
           <div className="text-xs text-slate-600">O limite de área do painel precisa ser pelo menos isso para cada lado, senão aparece o erro E-015 (fora da área). No manual do painel HA são os parâmetros N-2 (esquerda), N-3 (direita), N-4 e N-5 (Y para cima e para baixo); confira os códigos no seu painel antes de mudar.</div>
         </div>
         <div className="text-sm">
-          <b>Velocidade nos cantos e curvas fechadas.</b> {nLentos ? `${nLentos} trecho(s) sugerido(s):` : 'Nenhum trecho pede velocidade menor.'}
+          <b>Velocidade por trecho.</b> {nLentos ? `${nLentos} trecho(s) (sugeridos nos cantos e curvas fechadas, e os que você definiu em Editar pontos):` : 'Nenhum trecho pede velocidade diferente.'}
           {nLentos > 0 && <ul className="mt-1 space-y-0.5">{ajustes.filter((a) => a.lentos.length).map((a) => (
-            <li key={a.costura}>Costura {a.costura} (peça {a.rotulo}, {a.pontos} pontos): {a.lentos.map((t) => `pontos ${t.de} a ${t.ate} (${t.motivo})`).join('; ')} → <b>{m.velLenta}</b></li>))}</ul>}
+            <li key={a.costura}>Costura {a.costura} (peça {a.rotulo}, {a.pontos} pontos): {a.lentos.map((t) => `pontos ${t.de} a ${t.ate} (${t.motivo}) → ${t.vel}`).join('; ')}</li>))}</ul>}
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           <Check rotulo="Sugerir trechos lentos" valor={m.lentoAuto !== false} onChange={(v) => setM({ lentoAuto: v })} desc="Acha sozinho os cantos e as curvas fechadas. Desligue se a máquina já costura bem na velocidade normal." />

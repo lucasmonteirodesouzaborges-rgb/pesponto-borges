@@ -1,6 +1,7 @@
 // Monta o programa de costura a partir da mesa (peças posicionadas) e confere tudo.
 import { bbox, dist, intersectionArea, offsetPolygon, transformPts } from './geom.js';
-import { seamStitches, DEFAULT_SEAM, pontosPerigosos } from './stitches.js';
+import { seamStitches, DEFAULT_SEAM, limitesAgulha, folgaDoPonto } from './stitches.js';
+import { aplicarNaCostura } from './edicao.js';
 
 export const DEFAULT_MACHINE = {
   nome: 'Tecneo TC-3520',
@@ -108,7 +109,7 @@ export function buildProgram(project) {
   const groups = project.layout.map((inst) => {
     const pc = byId[inst.pieceId];
     if (!pc) return null;
-    const seams = seamStitches(pc).filter((q) => q.stitches.length > 1)
+    const seams = seamStitches(pc).map((q, idx) => ({ ...q, idx })).filter((q) => q.stitches.length > 1)
       .map((q) => ({ ...q, stitches: transformPts(q.stitches, inst), inst }));
     return { inst, seams };
   });
@@ -135,6 +136,17 @@ export function buildProgram(project) {
     }
   }
 
+  // edições do editor de pontos (velocidade, não costurar, mover): cada costura pode virar mais de uma parte
+  const ordem = [];
+  let nDesat = 0;
+  order.forEach((q) => {
+    const r = aplicarNaCostura(q, project.edicoes);
+    nDesat += r.desatualizadas.length;
+    r.partes.forEach((pt, parte) => ordem.push({ ...q, stitches: pt.stitches, orig: pt.orig, vel: pt.vel, parte, movidos: r.movidos, nOrig: q.stitches.length, original: q.stitches }));
+  });
+  if (nDesat) avisos.push(`${nDesat} edição(ões) do editor de pontos ficaram desatualizadas porque a costura mudou depois (ponto, distância, trecho ou peça) e NÃO foram aplicadas. Refaça em "Editar pontos".`);
+  order.splice(0, order.length, ...ordem);
+
   const cmds = [];
   const rel = ([x, y]) => ({ x: x - m.origemX, y: y - m.origemY });
   let nPts = 0, nCortes = 0, saltoMm = 0, maiorPonto = 0, menorPonto = Infinity;
@@ -146,7 +158,7 @@ export function buildProgram(project) {
     for (let i = 1; i < q.stitches.length; i++) {
       const d = dist(q.stitches[i - 1], q.stitches[i]);
       if (d > 0.05) { maiorPonto = Math.max(maiorPonto, d); menorPonto = Math.min(menorPonto, d); if (d < m.pontoMin) curtos.add(q.inst.rotulo || '?'); }
-      cmds.push({ t: 'stitch', ...rel(q.stitches[i]), seam: k });
+      cmds.push({ t: 'stitch', ...rel(q.stitches[i]), seam: k, vel: q.vel?.[i] ?? null });
       nPts++;
     }
     cmds.push({ t: 'trim', seam: k });
@@ -160,20 +172,27 @@ export function buildProgram(project) {
   if (menorPonto < m.pontoMin && menorPonto !== Infinity) avisos.push(`Peça ${[...curtos].join(', ')}: há pontos de ${menorPonto.toFixed(2)} mm, abaixo do mínimo de ${m.pontoMin} mm (risco de picotar o couro). Eles aparecem em vermelho na aba Peças e costura. Causa comum: arremate com ponto curto ou detalhe muito pequeno no desenho.`);
   const probs = checkLayout(project);
   // regra da agulha: ponto fora da peça ou colado na borda = agulha bate no gabarito (bloqueia o DST)
+  // (confere o ponto como vai ser costurado, já com as edições do editor)
   const folga = m.folgaAgulha ?? 0.8;
-  const perigo = {};
-  project.layout.forEach((inst) => {
-    const pc = byId[inst.pieceId];
+  const limites = {};
+  const ruins = {};
+  order.forEach((q) => {
+    const inst = q.inst, pc = byId[inst.pieceId];
     if (!pc) return;
-    if (!(pc.id in perigo)) { try { perigo[pc.id] = pontosPerigosos(pc, folga); } catch { perigo[pc.id] = []; } }
-    const pp = perigo[pc.id];
-    if (pp.length) {
-      const pior = Math.min(...pp.map((q) => q.d));
-      const msg = pior < 0
-        ? `${pp.length} ponto(s) FORA da peça (até ${(-pior).toFixed(1)} mm para fora): a agulha bate no gabarito e quebra. Corrija em Peças e costura (pontos laranja)`
-        : `${pp.length} ponto(s) a ${pior.toFixed(1)} mm da borda, menos que a folga mínima da agulha de ${folga} mm: risco de bater no gabarito. Aumente a distância da borda ou diminua o arremate`;
-      probs[inst.id] = probs[inst.id] ? probs[inst.id] + '; ' + msg : msg;
-    }
+    if (!limites[inst.id]) { const l = limitesAgulha(pc); limites[inst.id] = { jan: transformPts(l.jan, inst), furos: l.furos.map((f) => transformPts(f, inst)) }; }
+    const r = ruins[inst.id] || (ruins[inst.id] = { n: 0, pior: Infinity, movidos: 0 });
+    q.stitches.forEach((p, i) => {
+      const d = folgaDoPonto(limites[inst.id], p);
+      if (d < folga - 1e-6) { r.n++; r.pior = Math.min(r.pior, d); if (q.movidos?.includes(q.orig?.[i])) r.movidos++; }
+    });
+  });
+  Object.entries(ruins).forEach(([id, r]) => {
+    if (!r.n) return;
+    const ed = r.movidos ? ` (${r.movidos} deles movido(s) no editor de pontos)` : '';
+    const msg = r.pior < 0
+      ? `${r.n} ponto(s) FORA da peça (até ${(-r.pior).toFixed(1)} mm para fora)${ed}: a agulha bate no gabarito e quebra. Corrija em Peças e costura (pontos laranja)${r.movidos ? ' ou em Editar pontos' : ''}`
+      : `${r.n} ponto(s) a ${r.pior.toFixed(1)} mm da borda${ed}, menos que a folga mínima da agulha de ${folga} mm: risco de bater no gabarito. Aumente a distância da borda ou diminua o arremate${r.movidos ? ', ou desfaça o movimento em Editar pontos' : ''}`;
+    probs[id] = probs[id] ? probs[id] + '; ' + msg : msg;
   });
   Object.entries(probs).forEach(([id, p]) => {
     const inst = project.layout.find((x) => x.id === id);

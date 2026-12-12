@@ -35,14 +35,25 @@ export function trechosLentos(st, { canto = 35, raioMax = 8, folga = 2 } = {}) {
 
 // Lista de ajustes por costura, na ordem em que a máquina costura. Pontos numerados a partir de 1
 // (1 = primeira descida da agulha daquela costura, depois do salto).
+// Velocidade definida no editor de pontos (q.vel) vale mais que a sugestão automática no mesmo trecho.
+export function velocidadesManuais(vel) {
+  const out = [];
+  (vel || []).forEach((v, i) => {
+    const u = out[out.length - 1];
+    if (v && u && u.vel === v && u.ate === i - 1) u.ate = i;
+    else if (v) out.push({ de: i, ate: i, vel: v });
+  });
+  return out;
+}
 export function ajustesPainel(programa, machine = {}) {
   const opt = { canto: machine.cantoLento ?? 35, raioMax: machine.raioLento ?? 8 };
-  return (programa.order || []).map((q, k) => ({
-    costura: k + 1,
-    rotulo: q.inst?.rotulo || '',
-    pontos: q.stitches.length,
-    lentos: machine.lentoAuto === false ? [] : trechosLentos(q.stitches, opt).map((t) => ({ de: t.de + 1, ate: t.ate + 1, motivo: t.motivo })),
-  }));
+  const vLenta = machine.velLenta || 1200;
+  return (programa.order || []).map((q, k) => {
+    const man = velocidadesManuais(q.vel).map((t) => ({ de: t.de + 1, ate: t.ate + 1, motivo: 'definido no editor', vel: t.vel, manual: true }));
+    const auto = machine.lentoAuto === false ? [] : trechosLentos(q.stitches, opt).map((t) => ({ de: t.de + 1, ate: t.ate + 1, motivo: t.motivo, vel: vLenta }))
+      .filter((t) => !man.some((u) => t.de <= u.ate && t.ate >= u.de));
+    return { costura: k + 1, rotulo: q.inst?.rotulo || '', pontos: q.stitches.length, lentos: [...man, ...auto].sort((a, b) => a.de - b.de) };
+  });
 }
 
 // Quanto o programa anda a partir da origem, para cada lado (mm, arredondado para cima).

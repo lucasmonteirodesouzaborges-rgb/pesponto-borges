@@ -31,6 +31,11 @@ Bibliotecas: dxf-parser (MIT), clipper-lib (Boost), React (MIT). Formato DST con
 Pesquisa de mercado que embasou a v15: `reports/Softwares de costura programada.md` (notas em `research_notes/`).
 
 ## v17 (o que mudou)
+- Nova aba **3. Editar pontos** (feita para o computador; no celular funciona com os botões): anda ponto a ponto como no painel (costura, ponto, X/Y a partir da origem, velocidade), zoom com a roda do mouse, arrastar para mover a vista, Shift+clique para marcar trecho, teclas ← → PageUp PageDown Home End.
+- No trecho marcado: **velocidade** (vai para "Ajustes para fazer no painel" e para a ficha, em laranja), **não costurar** (corta, salta e recomeça, com arremate nas pontas novas) ou tirar um ponto, e **mover** (setinhas de 0,5 mm ou valor exato). Ponto movido perto da borda do gabarito bloqueia o DST, como os outros.
+- Lista de edições com "apagar"; se a peça ou a costura mudar depois, a edição fica marcada como desatualizada e deixa de valer (aviso no Exportar).
+- **Desfazer / Refazer** para todo o projeto (botões no topo, Ctrl+Z e Ctrl+Y).
+- Simulação no editor, com as cores de velocidade.
 - Scanner mais exato: a borda da peça é achada entre os pixels usando a cor real (com correção do "gama" do scanner). Desvio médio da borda caiu para cerca de 0,005 mm em imagem simulada.
 - Calibração do scanner com cartão de banco (85,60 × 53,98 mm): mede o erro de escala em X e em Y separadamente (scanners comuns erram até 0,3%, quase 1 mm em 300 mm) e corrige sozinho nas próximas leituras. A calibração vai no backup.
 - Orientações na tela: peça no meio do vidro, sombra de couro grosso, preferir escanear o molde.

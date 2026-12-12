@@ -144,3 +144,52 @@ export async function testarV16(ok) {
   const xs = pr.cmds.filter((c) => c.x !== undefined).map((c) => c.x), ys = pr.cmds.filter((c) => c.y !== undefined).map((c) => c.y);
   ok(al.esquerda === Math.ceil(-Math.min(0, ...xs) - 1e-9) && al.fundo === Math.ceil(Math.max(0, ...ys) - 1e-9) && al.direita > 0, `alcance a partir da origem: esq ${al.esquerda}, dir ${al.direita}, frente ${al.frente}, fundo ${al.fundo} mm`);
 }
+
+// ---- v17: editor de pontos (velocidade por trecho, não costurar, mover) ----
+export async function testarV17(ok) {
+  const { buildProgram, DEFAULT_MACHINE } = await import('../src/core/program.js');
+  const { ajustesPainel } = await import('../src/core/painel.js');
+  const { aplicarNaCostura } = await import('../src/core/edicao.js');
+  const { writeDST } = await import('../src/core/dst.js');
+  const { retanguloExemplo } = await import('../src/core/samples.js');
+  const r = retanguloExemplo(100, 40);
+  const base = { machine: DEFAULT_MACHINE, pieces: [r], layout: [{ id: 'a', pieceId: r.id, x: 175, y: 80, rot: 0, rotulo: '1E' }] };
+  const p0 = buildProgram(base);
+  const q0 = p0.order[0], n = q0.stitches.length;
+  ok(p0.order.length === 1 && q0.idx === 0 && q0.nOrig === n, `programa sem edição: 1 costura de ${n} pontos`);
+  // velocidade
+  const ev = { id: 'e1', inst: 'a', costura: 0, n, de: 10, ate: 20, tipo: 'vel', vel: 800 };
+  const p1 = buildProgram({ ...base, edicoes: [ev] });
+  const man = ajustesPainel(p1, DEFAULT_MACHINE)[0].lentos.filter((t) => t.manual);
+  ok(man.length === 1 && man[0].de === 11 && man[0].ate === 21 && man[0].vel === 800, `velocidade 800 nos pontos 11 a 21 vai para a lista do painel (${JSON.stringify(man)})`);
+  ok(p1.cmds.filter((c) => c.vel === 800).length === 11 && p1.cmds.length === p0.cmds.length, 'velocidade não muda os pontos do DST');
+  ok(Buffer.compare(Buffer.from(writeDST(p1.cmds).bytes), Buffer.from(writeDST(p0.cmds).bytes)) === 0, 'DST com velocidade definida é idêntico (o DST não leva velocidade)');
+  // não costurar
+  const ep = { id: 'e2', inst: 'a', costura: 0, n, de: 30, ate: 40, tipo: 'pular', arremate: true };
+  const p2 = buildProgram({ ...base, edicoes: [ep] });
+  ok(p2.order.length === 2 && p2.stats.cortes === 2, `não costurar: a costura vira 2 partes com 2 cortes (${p2.order.length} partes)`);
+  const fim1 = p2.order[0].stitches, ini2 = p2.order[1].stitches;
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  ok(d(fim1[fim1.length - 1], q0.stitches[30]) < 1e-9 && d(ini2[0], q0.stitches[40]) < 1e-9, 'para no ponto 31 e recomeça no 41');
+  ok(fim1.length === 31 + 4 && ini2.length === (n - 40) + 4, `arremate de vai e volta nas pontas novas (${fim1.length} e ${ini2.length} pontos)`);
+  const p2b = buildProgram({ ...base, edicoes: [{ ...ep, arremate: false }] });
+  ok(p2b.order[0].stitches.length === 31, 'sem arremate quando desmarcado');
+  ok(p2.order[1].orig[0] === 40, 'parte nova guarda o número do ponto original (para o editor)');
+  // mover: pequeno passa; para fora da peça bloqueia
+  const em = { id: 'e3', inst: 'a', costura: 0, n, de: 15, ate: 15, tipo: 'mover', dx: 0.3, dy: 0 };
+  const p3 = buildProgram({ ...base, edicoes: [em] });
+  ok(Math.abs(p3.order[0].stitches[15][0] - q0.stitches[15][0] - 0.3) < 1e-9 && !Object.keys(p3.probs).length, 'mover um ponto 0,3 mm: aplicado, sem problema');
+  const p4 = buildProgram({ ...base, edicoes: [{ ...em, dx: 0, dy: -20 }] });
+  ok(p4.probs.a && /movido/.test(p4.probs.a), `mover para fora da peça bloqueia o DST e diz que foi no editor (${p4.probs.a?.slice(0, 60)}…)`);
+  // edição desatualizada: costura mudou
+  const p5 = buildProgram({ ...base, edicoes: [{ ...ev, n: n + 3 }] });
+  ok(p5.avisos.some((a) => /desatualizadas/.test(a)) && !p5.cmds.some((c) => c.vel), 'edição de costura que mudou: avisa e não aplica');
+  // velocidade manual tira a sugestão automática do mesmo trecho
+  const auto = ajustesPainel(p0, DEFAULT_MACHINE)[0].lentos[0];
+  const p6 = buildProgram({ ...base, edicoes: [{ ...ev, de: auto.de - 1, ate: auto.ate - 1, vel: 600 }] });
+  const l6 = ajustesPainel(p6, DEFAULT_MACHINE)[0].lentos;
+  ok(l6.filter((t) => t.de <= auto.ate && t.ate >= auto.de).length === 1 && l6.find((t) => t.manual).vel === 600, 'velocidade definida vale mais que a sugestão no mesmo trecho');
+  // função isolada: tirar um ponto só
+  const so = aplicarNaCostura({ stitches: q0.stitches, inst: { id: 'a' }, idx: 0 }, [{ inst: 'a', costura: 0, n, de: 5, ate: 5, tipo: 'pular' }]);
+  ok(so.partes.length === 1 && so.partes[0].stitches.length === n - 1, 'tirar um ponto: costura segue sem ele');
+}
