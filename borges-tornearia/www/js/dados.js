@@ -32,6 +32,7 @@ D.furos = ['H7', 'H8', 'H9', 'H11']; D.eixos = ['g6', 'h6', 'k6', 'm6', 'n6', 'p
 D.tol = (cl, d) => { const i = D.faixa.findIndex(x => d <= x), m = cl.match(/^([A-Za-z])(\d+)$/); if (i < 0 || !(d > 0)) return null; const it = D.it[m[2]][i]; if (m[1] === 'H') return [0, it]; const e = D.desv[m[1]][i]; return 'kmnp'.includes(m[1]) ? [e, e + it] : [e - it, e]; };
 D.discos = [15,16,17,18,19,20,21,23,27,29,31,33,37,39,41,43,47,49];
 D.mod1 = [.5,.75,1,1.25,1.5,2,2.5,3,4,5,6,8,10,12,16,20]; D.mod2 = [1.125,1.375,1.75,2.25,2.75,3.5,4.5,5.5,7,9,11,14,18];
+D.fresas = ['12 e 13', '14 a 16', '17 a 20', '21 a 25', '26 a 34', '35 a 54', '55 a 134', '135 ou mais'];
 D.engDiv = [24,24,28,32,40,44,48,56,64,72,86,100];
 D.maquina = { nome: 'Torno comum (exemplo)', rpms: [40,63,100,160,250,400,500,630,800,1000,1250,1600,2000], colar: 'd', div: .05, cv: 3, fusoTipo: 'mm', fuso: 6, fixa: 1, eng: [20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120,127] };
 raiz.D = D; if (typeof module !== 'undefined') module.exports = D;

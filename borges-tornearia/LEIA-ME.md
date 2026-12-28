@@ -4,6 +4,7 @@ App Android offline: 49 calculadoras, 31 tabelas, guia de oficina, busca e cader
 
 - `www/js/formulas.js`: contas puras. `calculos.js`: telas de cálculo. `tabelas.js`, `textos.js`, `dados.js`, `desenhos.js`, `busca.js`, `app.js`.
 - `npm test`: confere fórmulas, tabelas, entradas inválidas e busca.
+- `node testes/celular.cjs`: abre o app num celular simulado (Chromium com Playwright) e testa voltar, cópia, telas e uso sem internet.
 - `node testes/icones.cjs`: refaz os ícones a partir de `www/logo.svg`.
 - Gerar APK: `npm install`, Android SDK 36, Java 21, depois `npm run apk` com `BORGES_CHAVE` (arquivo .jks) e `BORGES_SENHA` definidos.
 

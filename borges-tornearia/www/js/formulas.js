@@ -70,7 +70,8 @@ F.triangulo = (modo, x, y) => { let a, b, c, A; // a = cateto oposto ao ângulo 
   return A > 0 && A < 90 ? { a, b, c, A, B: 90 - A } : null; };
 F.fracao = (mm, den = 64) => { const t = Math.round(mm / 25.4 * den); let i = Math.floor(t / den), n = t % den, d = den; while (n && n % 2 === 0) { n /= 2; d /= 2; } return { txt: (i || !n ? i : '') + (i && n ? ' ' : '') + (n ? n + '/' + d : '') + '"', mm: t / den * 25.4 }; };
 // Lê "12,5", "1/2", "1 3/8" ou qualquer um com " no final (polegada vira mm)
-F.ler = s => { s = String(s ?? '').trim().replace(',', '.'); const pol = /("|”|pol)$/.test(s); s = s.replace(/("|”|pol)$/, '').trim();
+F.milhar = s => /^\s*[1-9]\d{0,2}(\.\d{3})+(,\d*)?/.test(String(s ?? ''));
+F.ler = s => { if (F.milhar(s)) return NaN; s = String(s ?? '').trim().replace(',', '.'); const pol = /("|”|pol)$/.test(s); s = s.replace(/("|”|pol)$/, '').trim();
   const m = s.match(/^(-)?(?:(\d+)[ \-]+)?(\d+)\/(\d+)$/); let v = m ? (m[1] ? -1 : 1) * ((+m[2] || 0) + m[3] / m[4]) : /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? +s : NaN; return pol ? v * 25.4 : v; };
 F.peso = (forma, a, b, L, ro) => { const A = { redonda: PI * a * a / 4, tubo: PI * (a * a - b * b) / 4, quadrada: a * a, sextavada: a * a * Math.sqrt(3) / 2, chata: a * b }[forma]; return { A, kg: A * L * ro / 1e6 }; };
 raiz.F = F; if (typeof module !== 'undefined') module.exports = F;
@@ -79,5 +80,5 @@ raiz.F = F; if (typeof module !== 'undefined') module.exports = F;
 F.divisor = (z, k, discos) => { const v = Math.floor(k / z), r = k % z; if (!r) return { v, f: 0, op: [] }; const op = discos.filter(n => Number.isInteger(r * n / z)).map(n => [r * n / z, n]); return op.length ? { v, f: op[0][0], n: op[0][1], op } : { v, op }; };
 // Diferencial: divide-se por z2 (próximo, divisível) e as engrenagens corrigem. rel = k*(z2-z)/z2
 F.diferencial = (z, k, discos, eng) => { const l = []; for (let d = 1; d <= 12; d++) for (const z2 of [z + d, z - d]) { if (z2 < 2) continue; const m = F.divisor(z2, k, discos); if (m.f === undefined) continue; const rel = k * (z2 - z) / z2, g = F.grade(Math.abs(rel), eng, 0).find(o => o.er < 1e-9); if (g) l.push({ z2, m, rel, g: g.g }); } return l.slice(0, 3); };
-F.engrenagem = (m, z, b, fat) => { const c = Math.cos(b * R), Dp = m * z / c, zv = z / c ** 3, l = [[135,1],[55,2],[35,3],[26,4],[21,5],[17,6],[14,7],[12,8]].find(x => Math.round(zv) >= x[0]); return { Dp, De: Dp + 2 * m, h: fat * m, Di: Dp + 2 * m - 2 * fat * m, zv, fresa: l ? l[1] : null, passo: b ? Math.PI * Dp / Math.tan(b * R) : null }; };
+F.engrenagem = (m, z, b, fat) => { const c = Math.cos(b * R), Dp = m * z / c, zv = z / c ** 3, l = [[135,8],[55,7],[35,6],[26,5],[21,4],[17,3],[14,2],[12,1]].find(x => Math.round(zv) >= x[0]); return { Dp, De: Dp + 2 * m, h: fat * m, Di: Dp + 2 * m - 2 * fat * m, zv, fresa: l ? l[1] : null, passo: b ? Math.PI * Dp / Math.tan(b * R) : null }; };
 })(typeof window !== 'undefined' ? window : globalThis);
