@@ -18,7 +18,7 @@ F.rosca = (d, P, ang) => ang === 55
   : { h: .613435 * P, hi: .541266 * P, d2: d - .649519 * P, d3: d - 1.226869 * P, D1: d - 1.082532 * P, r: .144338 * P };
 F.folgaTr = P => P <= 1.5 ? .15 : P <= 5 ? .25 : P <= 12 ? .5 : 1;
 F.trapezoidal = (d, P) => { const ac = F.folgaTr(P), h = P / 2 + ac; return { ac, h, d2: d - P / 2, d3: d - 2 * h, D1: d - P, D4: d + 2 * ac, bico: .366025 * P - .535898 * ac, bicoI: .366025 * P - .535898 * ac }; };
-F.serra = (d, P) => ({ h: .867767 * P, hi: .75 * P, d2: d - .75 * P, d3: d - 1.735534 * P, D1: d - 1.5 * P, fundo: .26384 * P });
+F.serra = (d, P) => ({ h: .867767 * P, hi: .75 * P, d2: d - .75 * P, d3: d - 1.735534 * P, D1: d - 1.5 * P, fundo: .26384 * P - (.867767 - .75) * P * (tan(3) + tan(30)), fundoI: .26384 * P, r: .12427 * P });
 F.quadrada = (d, P, f = .25) => ({ h: P / 2 + f / 2, d3: d - P - f, D1: d - P, D4: d + f, larg: P / 2 });
 F.acme = (d, P) => { const ac = P >= 2.539 ? .25 : .13, h = P / 2 + ac; return { ac, h, d2: d - P / 2, d3: d - 2 * h, D1: d - P, D4: d + 2 * ac, b: .3707 * P - 2 * ac * tan(14.5) }; };
 F.redonda = (d, P) => ({ h: P / 2, hi: P / 2, d2: d - P / 2, d3: d - P, D1: d - .9 * P, D4: d + .1 * P, r: .238507 * P });
