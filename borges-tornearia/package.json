@@ -1,0 +1,18 @@
+{
+  "name": "borges-tornearia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Borges Cálculos de Tornearia - app Android offline",
+  "scripts": {
+    "test": "node testes/formulas.cjs",
+    "apk": "cap sync android && cd android && gradle assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/app": "^8.1.3",
+    "@capacitor/cli": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/filesystem": "^8.1.7",
+    "@capacitor/share": "^8.0.4"
+  }
+}

@@ -1,0 +1,11 @@
+# Borges Cálculos de Tornearia
+
+App Android offline: 49 calculadoras, 31 tabelas, guia de oficina, busca e caderno de serviços.
+
+- `www/js/formulas.js`: contas puras. `calculos.js`: telas de cálculo. `tabelas.js`, `textos.js`, `dados.js`, `desenhos.js`, `busca.js`, `app.js`.
+- `npm test`: confere fórmulas, tabelas, entradas inválidas e busca.
+- `node testes/icones.cjs`: refaz os ícones a partir de `www/logo.svg`.
+- Gerar APK: `npm install`, Android SDK 36, Java 21, depois `npm run apk` com `BORGES_CHAVE` (arquivo .jks) e `BORGES_SENHA` definidos.
+
+A chave de assinatura **não** fica no repositório. Sem ela, uma versão nova não atualiza o app instalado.
+A cada versão, aumente `versionCode` em `android/app/build.gradle` e `VERSAO` em `www/js/app.js`.

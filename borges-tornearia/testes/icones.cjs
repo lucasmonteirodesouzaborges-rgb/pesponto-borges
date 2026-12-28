@@ -1,0 +1,5 @@
+// Gera os ícones do Android a partir de www/logo.svg
+const { chromium } = require('playwright'), fs = require('fs'), R = __dirname + '/../android/app/src/main/res/', L = fs.readFileSync(__dirname + '/../www/logo.svg', 'utf8');
+(async () => { const b = await chromium.launch(), p = await b.newPage(); const tira = async (svg, s, f, raio = '0') => { await p.setViewportSize({ width: s, height: s }); await p.setContent(`<body style="margin:0;background:transparent"><div style="width:${s}px;height:${s}px;overflow:hidden;border-radius:${raio}">${svg.replace('<svg ', `<svg width="${s}" height="${s}" `)}</div>`); await p.screenshot({ path: f, omitBackground: true }); };
+  const fg = L.replace(/<rect[^>]*>/, ''); for (const [d, k] of [['mdpi', 1], ['hdpi', 1.5], ['xhdpi', 2], ['xxhdpi', 3], ['xxxhdpi', 4]]) { await tira(L, 48 * k, R + `mipmap-${d}/ic_launcher.png`, '22%'); await tira(L, 48 * k, R + `mipmap-${d}/ic_launcher_round.png`, '50%'); await tira(fg, 108 * k, R + `mipmap-${d}/ic_launcher_foreground.png`); }
+  await tira(L, 1024, __dirname + '/../logo-borges-tornearia.png'); await b.close(); })();
