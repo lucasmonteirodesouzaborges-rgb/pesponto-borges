@@ -1,6 +1,6 @@
 # Borges Cálculos de Tornearia
 
-App Android offline: 49 calculadoras, 31 tabelas, guia de oficina, busca e caderno de serviços.
+App Android offline: 18 calculadoras (torno, fresa e apoio), tabelas, guia de oficina, busca e caderno de serviços.
 
 - `www/js/formulas.js`: contas puras. `calculos.js`: telas de cálculo. `tabelas.js`, `textos.js`, `dados.js`, `desenhos.js`, `busca.js`, `app.js`.
 - `npm test`: confere fórmulas, tabelas, entradas inválidas e busca.
