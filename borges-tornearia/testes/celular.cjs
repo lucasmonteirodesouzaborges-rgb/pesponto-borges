@@ -36,7 +36,7 @@ const js = `window.chamadas=[];window.androidBridge={postMessage(t){const m=JSON
   await p.locator('#salvar').tap(); await p.waitForTimeout(300); await p.locator('#nt').fill('Fuso da prensa'); await p.waitForTimeout(400); await p.evaluate(() => location.hash = '#/caderno'); await p.waitForTimeout(250); ck(/Fuso da prensa/.test(await tx('#tela')), 'caderno salva');
   const cs = await p.evaluate(() => Cal.K.map(c => c.id)); let ruim = [];
   for (const [w2, h2] of [[320, 568], [360, 740], [740, 360]]) { await p.setViewportSize({ width: w2, height: h2 }); for (const i of cs) { await p.evaluate(i => location.hash = '#/calc/' + i, i); await p.waitForTimeout(15); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) ruim.push(i + ' ' + w2); } }
-  ck(cs.length === 23 && !ruim.length, `23 cálculos cabem na tela pequena, normal e deitada ${ruim}`);
+  ck(cs.length === 26 && !ruim.length, `26 cálculos cabem na tela pequena, normal e deitada ${ruim}`);
   const t = await p.evaluate(() => Tab.map(t => t.id)); for (const i of t) { await p.evaluate(i => location.hash = '#/tab/' + i, i); await p.waitForTimeout(10); if (!await p.locator('main table, #m table, table').count()) ruim.push(i); } ck(!ruim.length, t.length + ' tabelas abrem ' + ruim);
   await c.setOffline(true); await p.evaluate(() => location.hash = '#/guias'); await p.waitForTimeout(100); ck((await p.locator('body').innerText()).length > 200, 'funciona sem internet');
   A.deepEqual(er, []); console.log('ok  nenhum erro e nenhum acesso à internet'); await b.close(); srv.close(); })().catch(e => { console.error('FALHOU', e.message); process.exit(1); });
