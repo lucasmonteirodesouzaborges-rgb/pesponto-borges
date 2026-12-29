@@ -1,6 +1,6 @@
 {
   "name": "borges-tornearia",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "Borges Cálculos de Tornearia - app Android offline",
   "scripts": {
