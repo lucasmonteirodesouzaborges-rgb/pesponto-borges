@@ -60,3 +60,5 @@ button.num{width:100%;min-height:51px;text-align:left}button.num b{flex:1;font:6
 .dica{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:12px;padding:10px 14px;margin-top:10px;line-height:1.4}.abre{margin-top:10px}.abre h2:first-of-type{margin-top:12px}
 .srv small{display:block;opacity:.75;font-size:14px}
 .res.ig>div:first-child{padding:9px 14px;align-items:flex-start}.res.ig>div:first-child b{font:600 17px/1.45 B,sans-serif}
+
+.campo{position:relative}.campo:has(.aj)>span:first-child{padding-right:34px;min-height:26px;display:flex;align-items:center}.aj{position:absolute;right:0;top:-9px;width:44px;height:42px;border:0;background:none;color:var(--lk);padding:0;display:flex;align-items:center;justify-content:flex-end}.aj i{font:700 15px/22px inherit;font-style:normal;font-weight:700;font-size:15px;line-height:22px;width:25px;height:25px;border:1.8px solid currentColor;border-radius:50%;text-align:center}.gr[hidden]{display:none}dialog h2{margin-top:0}dialog{max-height:88vh;overflow:auto}#med h2{margin-top:22px}
