@@ -12,6 +12,8 @@ T.forEach(t => { I.push({ tipo: 'Tabela', rota: 'tab/' + t.id, t: t.t, a: pal(t.
 X.forEach(x => I.push({ tipo: 'Guia', rota: 'guia/' + x.id, t: x.t, a: pal(x.t), b: pal(x.tags), c: pal(x.p.join(' ')), trecho: x.p[0] }));
 B.t.forEach(x => I.push({ tipo: 'Casillas', rota: 'livro/' + x.id, t: x.t, pg: x.pg, a: pal(x.t), b: pal(x.tags), c: pal(x.p.join(' ') + ' ' + (x.tb ? x.tb.l.map(l => l.filter(y => !/^[\d,. /]+$/.test(y)).join(' ')).join(' ') : '')), trecho: x.p[0] }));
 B.n.forEach((x, i) => !/^livro/.test(x.ir) && I.push({ tipo: 'Índice', rota: x.ir || 'indice/' + i, t: x.t, pg: x.pg, a: pal(x.t), b: [], c: [], ix: 1 }));
+I.push({ tipo: 'Orçamento', rota: 'desenho', t: 'Ler desenho da peça', a: pal('ler desenho projeto arquivo'), b: pal('dxf step cad autocad solidworks upload tempo orçamento'), c: [] });
+I.push({ tipo: 'Orçamento', rota: 'hora', t: 'Calcular a hora-máquina', a: pal('custo hora máquina'), b: pal('depreciação energia operador gastos fixos lucro preço'), c: [] });
 I.push({ tipo: 'Orçamento', rota: 'orcamento', t: 'Orçamento de usinagem', a: pal('orçamento usinagem'), b: pal('tempo hora máquina preço valor custo cobrar setup cotação cliente'), c: [] });
 const casa = (q, w) => q === w ? 1 : /\d/.test(q) ? 0 : (q.length >= 3 && w.startsWith(raizP(q))) || (w.length >= 5 && raizP(w) === raizP(q)) ? .8 : q.length >= 5 && w.length >= 5 && dist1(q, w) ? .5 : 0;
 const dist1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i); };
